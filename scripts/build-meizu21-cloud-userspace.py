@@ -243,8 +243,6 @@ def main() -> None:
                 sys.executable, qbt_script, bt_stage,
                 '--bluetoothd', mount / 'usr/sbin/bluetoothd', '--os', 'ios27',
             ]
-            if '--pagesize' in qbt_script.read_text():
-                cmd += ['--pagesize', str(args.pagesize)]
             run(*cmd, env=dict(os.environ, UNIXNU_PAGE_SIZE=str(args.pagesize)))
             bt_report = json.loads((bt_stage / 'report.json').read_text())
             for rel in ('bin/BlueTool', 'bin/bluetoothd', 'lib/QcaBTType0.dylib'):
