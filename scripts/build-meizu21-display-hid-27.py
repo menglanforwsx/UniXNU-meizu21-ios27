@@ -492,8 +492,9 @@ void boot_progress_stage(const char *) {{}}
 int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) {{ return 0; }}
 int boot_log_export_put(uint32_t,uint32_t,uint32_t,const void *,uint32_t) {{ return -1; }}
 kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor *,void (*)(void *),void *) {{ return KERN_NOT_SUPPORTED; }}
-// Strong stubs for optional DPU/display-wait weak imports (Adreno740 provides native_adreno_* and native_gpu_trace_*).
+// Strong stubs for optional DPU/display-wait/sched weak imports (Adreno740 provides native_adreno_* and native_gpu_trace_*).
 void sheng_gpu_note_display_wait(void) {{}}
+void sheng_sched_note_gpu_client_thread(void) {{}}
 bool native_dpu_ubwc_ready(void) {{ return false; }}
 void native_dpu_set_scanout_slot(unsigned,uint64_t) {{}}
 bool native_dpu_retain_ubwc_companion(uint64_t,IOMemoryDescriptor **,uint32_t *,uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
