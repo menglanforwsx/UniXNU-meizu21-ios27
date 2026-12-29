@@ -390,15 +390,7 @@ int powerOn() {
     armcpu_spi_mask(kBtIrq, false);
 
     gPowered = true;
-    struct qbt_config cfg = {
-        QBT_SOC_WCN7850,
-        115200u,
-        3000000u,
-        {gBdAddr[0], gBdAddr[1], gBdAddr[2], gBdAddr[3], gBdAddr[4], gBdAddr[5]},
-        true,
-        true,
-    };
-    e = qbt_start(gCore, &cfg);
+    e = qbt_boot(gCore, 3000000u, gBdAddr);
     if (e) return e;
     return 0;
 }

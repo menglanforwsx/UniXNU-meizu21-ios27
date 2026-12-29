@@ -83,8 +83,6 @@ extern "C" void sm8550_apps_smmu_unlock(void) {
     if (lock) IOLockUnlock(lock);
 }
 
-extern "C" void sheng_bt_set_awdl_coex(int) {}
-
 extern "C" void native_tb321fu_rsc_lock(bool take) {
     meizu_wcn_rsc_lock(take ? 1 : 0);
 }
