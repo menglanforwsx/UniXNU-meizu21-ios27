@@ -426,6 +426,9 @@ public:
 
     pkg = DEVICE / 'package'
     compile_from_record(cxx_rec, pkg / 'LegacyDisplayProbe.cpp', OUT_DISP / 'LegacyDisplayProbe.o', extra=['-I', pkg])
+    compile_from_record(cxx_rec, pkg / 'NetworkStackProbe.cpp', OUT_DISP / 'NetworkStackProbe.o', extra=['-I', pkg])
+    netstack_late = OUT_DISP / 'NetworkStackProbe.late.o'
+    strip_mod_init(objcopy, OUT_DISP / 'NetworkStackProbe.o', netstack_late, 'NetworkStackProbe.cpp')
     compile_from_record(cxx_rec, pkg / 'MeizuBacklight.cpp', OUT_DISP / 'MeizuBacklight.o', extra=['-I', pkg])
     compile_from_record(cxx_rec, pkg / 'KeyStoreProbe.cpp', OUT_DISP / 'KeyStoreProbe.o',
                         extra=['-I', pkg, '-I', ROOT / 'drivers/AppleKeyStoreState'])
@@ -489,22 +492,8 @@ void boot_progress_stage(const char *) {{}}
 int boot_progress_pulse_anchor(uintptr_t,uint64_t,unsigned,unsigned,unsigned) {{ return 0; }}
 int boot_log_export_put(uint32_t,uint32_t,uint32_t,const void *,uint32_t) {{ return -1; }}
 kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor *,void (*)(void *),void *) {{ return KERN_NOT_SUPPORTED; }}
-// Strong stubs for optional GPU/DPU weak imports (arm64e.kernel static link forbids undefined weak pointers).
-volatile uint32_t native_adreno_method_stats[22][4];
-uint32_t native_adreno_submit_count(void) {{ return 0; }}
-volatile uint64_t native_adreno_fence_wake[8];
-bool native_adreno_fences(uint32_t *,uint32_t *) {{ return false; }}
-bool native_adreno_fences_detail(uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
-bool native_adreno_both_rings_fences(uint32_t *,uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
-bool native_adreno_surface_fence(uint64_t,uint64_t,uint64_t,void *) {{ return false; }}
-bool native_adreno_ring_done_lockfree(uint32_t [2],uint32_t *) {{ return false; }}
-void native_adreno_register_display_wake(void (*)(void *),void *) {{}}
-void native_adreno_arm_display_watch(uint32_t,uint32_t,uint32_t,bool) {{}}
-void native_adreno_disarm_display_watch(void) {{}}
-void native_adreno_scanout_released(void) {{}}
+// Strong stubs for optional DPU/display-wait weak imports (Adreno740 provides native_adreno_* and native_gpu_trace_*).
 void sheng_gpu_note_display_wait(void) {{}}
-int native_gpu_trace_enabled(void) {{ return 0; }}
-void native_gpu_trace_record(uint32_t,uint32_t,const uint64_t *,uint32_t) {{}}
 bool native_dpu_ubwc_ready(void) {{ return false; }}
 void native_dpu_set_scanout_slot(unsigned,uint64_t) {{}}
 bool native_dpu_retain_ubwc_companion(uint64_t,IOMemoryDescriptor **,uint32_t *,uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
@@ -579,7 +568,7 @@ uint64_t sheng_dpu_vblank_last_abs(void) {{ return 0; }}
     archive.unlink(missing_ok=True)
     run(['xcrun', 'ar', 'rcs', archive,
          disp_late, OUT_DISP / 'original-bindings.o', OUT_DISP / 'original-addresses.o',
-         OUT_DISP / 'LegacyDisplayProbe.o', OUT_DISP / 'LegacyDisplaySupport27.o',
+         OUT_DISP / 'LegacyDisplayProbe.o', netstack_late, OUT_DISP / 'LegacyDisplaySupport27.o',
          OUT_DISP / 'MeizuBacklight.o', gop_late,
          OUT_DISP / 'KeyStoreProbe.o', keyevents_late,
          aes_late, aes_out / 'aes-bindings.o', aes_out / 'aes-addresses.o', aes_out / 'SoftwareAesProbe.o'])

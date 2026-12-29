@@ -32,12 +32,19 @@ extern "C" void boot_progress_cancel_scanout(void);
 extern "C" void boot_progress_stage(const char *);
 extern "C" const unsigned native_legacy_request_layout[6];
 extern "C" void sheng_software_aes_probe(void);
+extern "C" void fuxi_network_stack_probe(void);
 extern "C" void native_keystore_probe(void);
 extern "C" void meizu_backlight_probe(void);
 extern "C" void meizu_backlight_display_power(bool on);
 extern "C" void native_source_storage_mark_internal(void);
 extern "C" void native_touch_probe(void);
 extern "C" void native_hid_input_probe(void);
+extern "C" void native_tb321fu_gpu_start(void);
+extern "C" IOService *native_adreno_published_service(void);
+extern "C" void sheng_adsp_probe(void);
+extern "C" void sheng_audio_probe(void);
+extern "C" void sheng_wifi_probe(void);
+extern "C" void sheng_bluetooth_probe(void);
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" boolean_t disableConsoleOutput;
 extern "C" volatile uint32_t native_legacy_direct[14];
@@ -343,6 +350,7 @@ void native_legacy_display_probe(void) {
 
 void native_legacy_display_late_probe(void) {
     sheng_software_aes_probe();
+    fuxi_network_stack_probe();
     native_keystore_probe();
     meizu_backlight_probe();
     IOService *display = pendingLegacyDisplay;
@@ -412,12 +420,41 @@ void native_legacy_display_late_probe(void) {
                 }
                 if (started && phase == 4) {
                     native_legacy_stage = 10;
+                    {
+                        unsigned gpu = 0;
+                        PE_parse_boot_argn("fb-gpu", &gpu, sizeof(gpu));
+                        if (gpu == 1) {
+                            IOService *handoff = native_gop_presenter_create();
+                            IOService *home = IOService::getResourceService();
+                            bool handoffAttached = false;
+                            if (handoff && home) native_gop_presenter_set_source(handoff, nub);
+                            if (handoff && home && handoff->init() && (handoffAttached = handoff->attach(home)) && handoff->start(home))
+                                gpuHandoffPresenter = handoff;
+                            else {
+                                if (handoffAttached) handoff->detach(home);
+                                OSSafeReleaseNULL(handoff);
+                            }
+                        }
+                    }
                     finishUnitScalePolicy(true);
                     OSSafeReleaseNULL(displayTreeParent);
                     native_legacy_display_checkpoint();
                     native_source_storage_mark_internal();
+                    // Start Adreno 750v2 GPU + AGXAccelerator before launchd/backboardd so CARenderServer finds Metal immediately.
+                    native_tb321fu_gpu_start();
+                    {
+                        unsigned gpuPower = 0;
+                        if ((PE_parse_boot_argn("gpu-power", &gpuPower, sizeof(gpuPower)) ||
+                             PE_parse_boot_argn("tb321fu-gpu", &gpuPower, sizeof(gpuPower))) && gpuPower >= 10u) {
+                            for (unsigned tick = 0; tick < 36u && !native_adreno_published_service(); ++tick) IOSleep(250);
+                        }
+                    }
                     native_touch_probe();
                     native_hid_input_probe();
+                    sheng_adsp_probe();
+                    sheng_audio_probe();
+                    sheng_wifi_probe();
+                    sheng_bluetooth_probe();
                     return;
                 }
             }

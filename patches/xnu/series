@@ -8,3 +8,10 @@ fuxi-watchdog-policy.patch
 fuxi-dataprotect-create.patch
 fuxi-window-memory-excluded-ranges.patch
 nuwa-zone-map-va.patch
+# Stage 3B iOS 27.0.1 runtime/sandbox/GPU/Wi-Fi/Bluetooth patches (from UniXNU-nuwa)
+fuxi-adreno-sandbox.patch
+fuxi-jetsam-floor.patch
+fuxi-vmm-present-proc-filter.patch
+fuxi-wifi-launchd-cache.patch
+fuxi-bluetooth-runtime.patch
+meizu21-ufs-gpu-addon.patch

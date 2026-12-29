@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Build scope: seed-and-kernel (Data seed + Apple-clang kernel) or seed-only (~6 min)"
+        description: "Build scope: kernel-and-userspace (Stage 3B reusing pinned Data UUID), seed-and-kernel, or seed-only"
         type: choice
-        options: ["seed-and-kernel", "seed-only"]
-        default: "seed-and-kernel"
+        options: ["kernel-and-userspace", "seed-and-kernel", "seed-only"]
+        default: "kernel-and-userspace"
       runner:
         description: "GitHub-hosted macOS runner label"
         type: choice
@@ -65,22 +65,33 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
-      - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw)
+      - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw, rust/cmake/ninja/meson/bison)
         run: |
-          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw
+          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw cmake ninja meson bison pkgconf rustup openssl@3 zstd unifdef glslang
           PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
           PY_BIN="$(brew --prefix python@3.13)/bin"
           LLVM_BIN="$(brew --prefix llvm)/bin"
-          printf '%s\n%s\n%s\n' "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
-          export PATH="$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
+          BISON_BIN="$(brew --prefix bison)/bin"
+          printf '%s\n%s\n%s\n%s\n%s\n' "$HOME/.cargo/bin" "$BISON_BIN" "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$BISON_BIN:$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
+          python3 -m pip install --break-system-packages --quiet mako pyyaml
           python3 --version
-          which llvm-objcopy ipsw hdiutil aea
+          which llvm-objcopy ipsw hdiutil aea cmake ninja meson bison rustup
 
       - name: fetch feeds and apply SM8650 ShengUfs SMMU + XnuPrelink patches
         working-directory: UniXNU
         run: |
           ./unixnu defconfig -D ../device meizu21_defconfig
           ./unixnu fetch -D ../device
+          NM_DIR=$(ls -d drivers/NativeMetal out/feeds/NativeMetal* 2>/dev/null | head -n 1 || true)
+          RUST_CHANNEL="stable"
+          if [ -n "$NM_DIR" ] && [ -f "$NM_DIR/rust-toolchain.toml" ]; then
+            RUST_CHANNEL=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$NM_DIR/rust-toolchain.toml').read_text()).get('toolchain', {}).get('channel', 'stable'))")
+          fi
+          echo "Installing Rust toolchain: $RUST_CHANNEL (+ rust-src)"
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
+          rustc --version
           SHENG_UFS=$(ls -d out/feeds/ShengUfs* | head -n 1)
           echo "Patching $SHENG_UFS for SM8650 UEFI low-bank SMMU retarget"
           git -C "$SHENG_UFS" apply --check "$GITHUB_WORKSPACE/device/patches/sheng-ufs/sm8650-smmu-retarget.patch"
@@ -91,6 +102,7 @@ jobs:
           ./unixnu ipsw fetch -D ../device
 
       - name: generate APFS Data seed (DBRDISK1) and pin UUID
+        if: (inputs.mode || 'kernel-and-userspace') != 'kernel-and-userspace'
         working-directory: device
         run: |
           mkdir -p ../artifacts
@@ -104,16 +116,29 @@ jobs:
           cp configs/meizu21_defconfig ../artifacts/meizu21_defconfig.updated
           grep CONFIG_XNU_OWNER_DATA_VOLUME_UUID configs/meizu21_defconfig
 
-      - name: build Apple-clang 0-stub LTO kernel
-        if: (inputs.mode || 'seed-and-kernel') == 'seed-and-kernel'
+      - name: build Apple-clang 0-stub LTO kernel (Stage 3B full peripherals)
+        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only'
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
           JOBS: "4"
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
           ./unixnu defconfig -D ../device meizu21_defconfig
           ./unixnu build kernel -D ../device --jobs 4
           cp -f "$GITHUB_WORKSPACE/$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" "$GITHUB_WORKSPACE/artifacts/root-policies.bin"
+
+      - name: build Stage 3B cloud userspace addon (NativeAdrenoMetal + Wi-Fi/BT + owner trustcache)
+        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only'
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/build-meizu21-cloud-userspace.py \
+            --unixnu "$GITHUB_WORKSPACE/UniXNU" \
+            --out "$GITHUB_WORKSPACE/artifacts" \
+            --os-profile "$OS_PROFILE" \
+            --pagesize 16384
 
       - name: upload artifacts
         if: always()

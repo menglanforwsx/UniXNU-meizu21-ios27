@@ -44,11 +44,14 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 
 // Built-in board switches (overridable from bootloader command line).
 // NOTE: native-ufs-ah8 is intentionally omitted because Meizu 21 live FDT sets qcom,broken-ahit-wa.
+// NOTE: vmm-hide is NOT set here so fuxi-vmm-present-proc-filter.patch's 47-process table stays active.
 char PE_builtin_boot_args[] =
     "owner-dataprotect=1 uefi-watchdog=0 log=1 "
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040 "
     "timebase-user=1 cs-lazy=1 kernel_stack_pages=2 acm_fastsim=1 "
-    "disable-watchdogd=1 lite=1 no-lc=1 thid_should_crash=0 "
+    "gpu-pool=0 gpu-owned-coherent=1 offline-legacy-cpu-present=1 "
+    "exec-env=iconservicesagent:CI_ENABLE_MPS=0 ci-mps=0 "
+    "disable-watchdogd=1 lite=0 no-lc=1 jetsam-min-mb=256 thid_should_crash=0 "
     "disable-jobs=com.apple.ReportMemoryException";
 
 static char policy[6144], jobs[256], enable_jobs[256];
@@ -99,6 +102,10 @@ static int job_in_list(const char *list, const char *start, size_t len) {
 }
 
 int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
+#ifdef KERNEL
+    extern void sheng_wait_display_ready(uint32_t timeout_ms) __attribute__((weak_import));
+    if (&sheng_wait_display_ready) sheng_wait_display_ready(3000u);
+#endif
     proc_t p = process;
     int enabled = 0, error = 0, fd = -1;
     int32_t result = 0;
@@ -155,6 +162,10 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
         }
         if ((error = append_job(&c))) return error;
     }
+    if (modem == 0 && !job_in_list(enable_jobs, "com.apple.CommCenter", 20)) {
+        const char *cc = "com.apple.CommCenter";
+        if ((error = append_job(&cc))) return error;
+    }
     if (lite) {
         for (const char *c = lite_jobs; *c;) {
             const char *e = c;
@@ -165,10 +176,6 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
                 continue;
             }
             if ((error = append_job(&c))) return error;
-        }
-        if (modem == 0 && !job_in_list(enable_jobs, "com.apple.CommCenter", 20)) {
-            const char *cc = "com.apple.CommCenter";
-            if ((error = append_job(&cc))) return error;
         }
     }
     for (const char *c = jobs; *c;) {

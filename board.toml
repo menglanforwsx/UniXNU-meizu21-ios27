@@ -20,7 +20,7 @@ last_lba = 123365370
 lba_bytes = 4096
 
 [components]
-# Stage 2: CPU/DT/GOP/prelink + ShengUfs/VerifiedRoot/RamBlock source storage.
+# Stage 3B: Full daily-use peripherals (Adreno 750v2 GPU + NativeMetal, WCN7850 Wi-Fi/BT, CS35L43/ADSP Audio).
 include = [
   "ArmDTPlatform",
   "ArmCpu",
@@ -33,6 +33,12 @@ include = [
   "GopFramebuffer",
   "AppleKeyStoreState",
   "ShengHidInput",
+  "Adreno740",
+  "AdrenoMetal",
+  "NativeMetal",
+  "Ath12kWifi",
+  "QcaBluetooth",
+  "NativeIOA2Audio",
 ]
 
 [kernel]
@@ -45,6 +51,9 @@ archives = [
   "build-libpthread-kernel.py",
   "build-sheng-source-storage.py --tree .",
   "component:AppleKeyStoreState",
+  "device:scripts/build-meizu21-adreno750-27.py",
+  "device:scripts/build-fuxi-adreno740-accelerator.py",
+  "device:scripts/build-meizu21-peripherals-27.py",
   "device:scripts/build-meizu21-display-hid-27.py",
   "build-fileset-release-reference.py --tree . --lto",
 ]
@@ -57,6 +66,11 @@ RamBlock = "build-sheng-source-storage.py --tree ."
 GopFramebuffer = "device:scripts/build-meizu21-display-hid-27.py"
 SoftwareAES = "device:scripts/build-meizu21-display-hid-27.py"
 ShengHidInput = "device:scripts/build-meizu21-display-hid-27.py"
+Adreno740 = "device:scripts/build-meizu21-adreno750-27.py"
+AdrenoMetal = "device:scripts/build-fuxi-adreno740-accelerator.py"
+Ath12kWifi = "device:scripts/build-meizu21-peripherals-27.py"
+QcaBluetooth = "device:scripts/build-meizu21-peripherals-27.py"
+NativeIOA2Audio = "device:scripts/build-meizu21-peripherals-27.py"
 
 [device_tree]
 source = "device:dts/meizu21.dts"
@@ -102,6 +116,7 @@ append_dtb = true
 volume = "MEIZU21"
 size_mib = 128
 loader = "firmware"
+timeout = 5
 title = "Meizu 21 iOS 27.0.1: UniXNU"
 panic_screen = true
 root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
@@ -114,7 +129,20 @@ text_fixups = [
   "dyld_shared_cache_arm64e.01,4c191dc,40030037,00130037",
   # V57AP (24A446) dasd freezer nil guard (fixes Preferences XPC hang)
   "dasd,b7748,400200b4,c00c00b4",
-  # V57AP (24A446) QuartzCore IOMFBDisplay::allows_edr() -> 0 (keeps SDR BGRA GOP scanout)
+  # V57AP (24A446, AID8023) VirtualAudio built-in speaker protection bypasses + IsVirtualized() fix
+  "VirtualAudio,1460b4,73170036,1f2003d5",
+  "VirtualAudio,10e468,49140036,1f2003d5",
+  "VirtualAudio,10e6e4,000600b7,30000014",
+  "VirtualAudio,35ae74,c0010036,1f2003d5",
+  "VirtualAudio,173350,801d0035,1f2003d5",
+  "VirtualAudio,1464e0,81870054,1f2003d5",
+  "VirtualAudio,31caac,f80a0994,000080d2",
+  # V57AP (24A446) WeatherUI -[MetalDeviceInfo supportXR10*] -> 0 (Adreno 750 has no HW XR10)
+  "dyld_shared_cache_arm64e.28,39663e8,20008052,00008052",
+  "dyld_shared_cache_arm64e.28,39663f0,20008052,00008052",
+  # V57AP (24A446) QuartzCore MetalContext rotation + IOMFBFlipBook Metal blitter + SDR allows_edr()=0
+  "dyld_shared_cache_arm64e.01,4063b54,88101037,1f2003d5",
+  "dyld_shared_cache_arm64e.01,42a4fc4,0801090a,08008052",
   "dyld_shared_cache_arm64e.01,40371bc,00014039,00008052",
 ]
 kernel_args = [
@@ -128,22 +156,19 @@ kernel_args = [
   "native-ufs-root=1",
   "data-persist=2",
   "-apfs_shared_datavolume",
-  "no-lc=1",
-  "owner-dataprotect=1",
-  "disable-watchdogd=1",
   "smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
   "offline-mobile-graphics-load=1",
-  "offline-mobile-graphics-client=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
   "offline-legacy-unit-scale=3",
   "offline-legacy-pm=1",
   "offline-legacy-validate=1",
   "offline-legacy-transfer=1",
-  "offline-legacy-cpu-present=1",
   "offline-legacy-phase=4",
+  "vsync=60",
+  "vm_compression_limit=163840",
   "offline-key-events=1",
   "aks=1",
   "aks-sls=3",
@@ -153,21 +178,58 @@ kernel_args = [
   "touch-hid=1",
   "meizu_goodix=1",
   "buttons=1",
+  "gpu-addon=1",
+  "gpu-power=10",
+  "gpu-metal=1",
+  "fb-gpu=1",
+  "fb-bgra=1",
+  "adsp=2",
+  "audio=12",
+  "wifi=5",
+  "awdl=1",
+  "bluetooth=1",
 ]
+
+[payload.install]
+title = "Install and boot"
+confirm = "ERASE all iOS user data and install again?"
+confirm_titles = ["Erase Data, skip Hello, boot", "Erase Data, show Hello, boot"]
+confirm_args = ["data-reset=1", "data-reset=2"]
 
 [payload.adt]
 chip_id = "8150"
 unique_chip_id = "required"
 packed_data_ramdisk = true
+persistent_data = true
 # 8 GiB zero-hole contiguous window inside live 9 GiB bank 0x8c0000000..0xb00000000 (paired with nuwa-zone-map-va.patch).
 owned_memory_size = "0x200000000"
 owned_memory_floor = "0x8c0000000"
 owned_memory_excluded_ranges = 64
 loader_inputs = true
 
+[adt.chosen.u32]
+# SM8650 has no Apple CTRR; without this sdt_init asserts at machine_routines.c:3379.
+kernel-ctrr-to-be-enabled = 0
+
 [adt.defaults.u32]
 vmm-present = 1
 sleep-disabled = 1
+"kern.maxvnodes" = 66560
+"kern.vm_compressor" = 32
+
+[adt.core-brightness.u32]
+"syncdbv-supported" = 1
+"sync-display-state-control" = 1
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+"button-names" = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+"home-button-type" = 2
 
 [adt.product.string]
 model = "V57AP"

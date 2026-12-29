@@ -1,0 +1,21 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8188,6 +8188,7 @@ native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const
+  * created. A malformed addon is refused as a whole; a file that cannot be written keeps its old content.
+  * Counters for the boot log: files in the addon (-1 none), files written, files already equal, failures and the last error. */
+ extern int native_ram_block_gpu_addon(const uint8_t **, uint64_t *) __attribute__((weak_import));
++extern int meizu21_ufs_gpu_addon(const uint8_t **, uint64_t *) __attribute__((weak_import));
+ #include <libkern/zlib.h>
+ /* zlib's state, from kalloc with its size in front (the default allocator of the kernel's zlib is not meant for this). */
+ static voidpf
+@@ -8325,7 +8326,8 @@ native_gpu_addon_install(proc_t p, user_addr_t scratch)
+ {
+ 	const uint8_t *addon = NULL;
+ 	uint64_t bytes = 0;
+-	if (!native_ram_block_gpu_addon || !native_ram_block_gpu_addon(&addon, &bytes)) {
++	if ((!native_ram_block_gpu_addon || !native_ram_block_gpu_addon(&addon, &bytes)) &&
++	    (!meizu21_ufs_gpu_addon || !meizu21_ufs_gpu_addon(&addon, &bytes))) {
+ 		return;
+ 	}
+ 	uint32_t count = 0;
