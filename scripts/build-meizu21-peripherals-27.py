@@ -78,7 +78,12 @@ def compile_from_record(rec: dict, src: Path, dst: Path, extra=(), emit_asm: boo
         elif not v.startswith('-W') and v not in ('-MD', '-MP'):
             cmd.append(v)
         i += 1
-    cmd += ['-Oz', '-Wno-error', '-w', *(str(x) for x in extra)]
+    cmd += [
+        '-Oz', '-mgeneral-regs-only',
+        '-I', str(ROOT / '.cache/xnu-work/osfmk'),
+        '-Wno-error', '-w',
+        *(str(x) for x in extra),
+    ]
     r = subprocess.run(cmd, cwd=rec['directory'], capture_output=True, text=True)
     if r.returncode:
         sys.exit(f'compile failed for {src}:\n{r.stderr[-3000:]}')
