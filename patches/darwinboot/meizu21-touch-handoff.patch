@@ -1,0 +1,51 @@
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+index 7cee41f..42a687d 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -21,6 +21,7 @@
+ #include "WindowSize.h"
+ #include "MemoryWindow.h"
+ #include "LoaderInputs.h"
++#include "MeizuTouchHandoff.h"
+ 
+ #define WINDOW_SIZE  SIZE_256MB
+ // Align the physical kernel load base to 32 MiB (ARM_TT_L2_SIZE for 16 KiB pages,
+@@ -1274,6 +1275,10 @@ Boot (
+   FreePool (Tree); Tree = NULL;
+   FreePool (TreePath); TreePath = NULL;
+   Root->Close (Root); Root = NULL;
++  if (AsciiStrStr (CommandLine, "meizu_goodix=1") != NULL) {
++    EFI_STATUS  TouchStatus = PrepareTouchHandoff ();
++    Print (L"MEIZU GOODIX UEFI: handoff status=%r\n", TouchStatus);
++  }
+   // Every file is read; the block device is asked once more, and only for a tree that wants the record.
+   Status = GetMap (&Map, &Capacity, &MapSize, &Key, &Stride);
+   if (EFI_ERROR (Status)) { goto Fail; }
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.inf b/DarwinBootPkg/Driver/DarwinBoot.inf
+index 4d403b8..68cca29 100644
+--- a/DarwinBootPkg/Driver/DarwinBoot.inf
++++ b/DarwinBootPkg/Driver/DarwinBoot.inf
+@@ -9,6 +9,7 @@
+ 
+ [Sources]
+   DarwinBoot.c
++  MeizuTouchHandoff.h
+   PackedRamdisk.h
+   MemoryWindow.h
+   LoaderInputs.h
+@@ -19,6 +20,7 @@
+ 
+ [Packages]
+   MdePkg/MdePkg.dec
++  QcomPkg/QcomPkg.dec
+   UniXNUPkg/UniXNUPkg.dec
+ 
+ [LibraryClasses]
+@@ -38,6 +40,7 @@
+   gEfiGraphicsOutputProtocolGuid ## CONSUMES
+   gEfiBlockIoProtocolGuid ## SOMETIMES_CONSUMES
+   gEfiDecompressProtocolGuid ## SOMETIMES_CONSUMES
++  gEfiClockProtocolGuid ## SOMETIMES_CONSUMES
+ 
+ [Guids]
+   gEfiFileInfoGuid

@@ -116,6 +116,7 @@ jobs:
           cp -f "$GITHUB_WORKSPACE/$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" "$GITHUB_WORKSPACE/artifacts/root-policies.bin"
 
       - name: upload artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: meizu21-ios27-macos26-${{ inputs.mode || 'seed-and-kernel' }}-${{ github.run_id }}

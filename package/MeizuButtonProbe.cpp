@@ -165,6 +165,10 @@ void fuxi_buttons_set_sink(void (*sink)(void *, uint32_t), void *context) {
     __atomic_store_n(&gButtonSink, sink, __ATOMIC_RELEASE);
 }
 
+// Strong no-op stub: arm64e.kernel static link forbids undefined weak_imports;
+// buttons route exclusively through FuxiHidButtons (IOHIDEventService) to avoid duplicates.
+void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}
+
 void meizu_buttons_probe(void) {
     unsigned enabled = 0;
     PE_parse_boot_argn("buttons", &enabled, sizeof(enabled));
