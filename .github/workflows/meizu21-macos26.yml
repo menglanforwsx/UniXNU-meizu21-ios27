@@ -1,0 +1,135 @@
+name: meizu21-ios27-macos26
+
+# Builds the Meizu 21 (SM8650, 12 GB / 512 GB) iOS 27.0.1 (24A446, V57AP)
+# writable APFS Data seed (via macOS hdiutil) and Apple-clang 0-stub LTO kernel
+# on a GitHub-hosted macos-26 runner (free on public repositories).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Build scope: seed-and-kernel (Data seed + Apple-clang kernel) or seed-only (~6 min)"
+        type: choice
+        options: ["seed-and-kernel", "seed-only"]
+        default: "seed-and-kernel"
+      runner:
+        description: "GitHub-hosted macOS runner label"
+        type: choice
+        options: ["macos-26", "macos-latest"]
+        default: "macos-26"
+      data_gib:
+        description: "Logical APFS Data volume size in GiB (430 fits safely in 512 GB userdata)"
+        type: string
+        default: "430"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      OS_PROFILE: ios-27.0.1-24A446-v57ap
+      WORK_DIR: UniXNU/out/meizu21/ios-27.0.1-24A446-v57ap/meizu21
+    steps:
+      - name: checkout meizu21 device repo
+        uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: checkout UniXNU core (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 32f40716dffe7b051b6412dc8330e80bb00a63ca
+          path: UniXNU
+          submodules: recursive
+
+      - name: select Xcode 26
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw)
+        run: |
+          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw
+          echo "$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix python@3.13)/bin:$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          python3 --version
+          which llvm-objcopy ipsw hdiutil aea
+
+      - name: fetch feeds and apply SM8650 ShengUfs SMMU patch
+        working-directory: UniXNU
+        run: |
+          ./unixnu defconfig -D ../device meizu21_defconfig
+          ./unixnu fetch -D ../device
+          SHENG_UFS=$(ls -d out/feeds/ShengUfs-* | head -n 1)
+          echo "Patching $SHENG_UFS for SM8650 UEFI low-bank SMMU retarget"
+          git -C "$SHENG_UFS" apply --check ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
+          git -C "$SHENG_UFS" apply ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
+          ./unixnu ipsw fetch -D ../device
+
+      - name: generate APFS Data seed (DBRDISK1) and pin UUID
+        working-directory: device
+        run: |
+          mkdir -p ../artifacts
+          python3 scripts/prepare-meizu21-data-seed.py \
+            --os "$OS_PROFILE" \
+            --gib "${{ inputs.data_gib || '430' }}" \
+            --skip-setup \
+            --output "../artifacts/data-seed-${{ inputs.data_gib || '430' }}g.dbr" \
+            --report "../artifacts/data-seed-${{ inputs.data_gib || '430' }}g.json" \
+            --update-defconfig configs/meizu21_defconfig
+          cp configs/meizu21_defconfig ../artifacts/meizu21_defconfig.updated
+          grep CONFIG_XNU_OWNER_DATA_VOLUME_UUID configs/meizu21_defconfig
+
+      - name: build Apple-clang 0-stub LTO kernel
+        if: (inputs.mode || 'seed-and-kernel') == 'seed-and-kernel'
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          JOBS: "4"
+        run: |
+          ./unixnu defconfig -D ../device meizu21_defconfig
+          ./unixnu build kernel -D ../device --jobs 4
+          cp -f "$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" ../artifacts/root-policies.bin
+
+      - name: upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: meizu21-ios27-macos26-${{ inputs.mode || 'seed-and-kernel' }}-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            artifacts/**
+            ${{ env.WORK_DIR }}/kernel/kernel.macho
+            ${{ env.WORK_DIR }}/kernel/kernel.json
+            ${{ env.WORK_DIR }}/kernel/kernel.map.json
+            ${{ env.WORK_DIR }}/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.noctf
+            ${{ env.WORK_DIR }}/tree/build/xnu/fileset-reference/mach.release.bcm2837.unstripped.json
+
+      - name: upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meizu21-ios27-logs-${{ github.run_id }}
+          retention-days: 3
+          if-no-files-found: ignore
+          path: |
+            ${{ env.WORK_DIR }}/logs/**
+            ${{ env.WORK_DIR }}/kernel/kernel.failed.json
+            ${{ env.WORK_DIR }}/tree/build/xnu/fileset-reference/**/*.log

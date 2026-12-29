@@ -1,0 +1,14 @@
+.cache/
+build/
+out/
+local.toml
+*.img
+*.dmg
+*.ipsw
+*.efi
+*.fd
+*.bin
+!scripts/policies/**/*.bin
+*.log
+__pycache__/
+*.pyc

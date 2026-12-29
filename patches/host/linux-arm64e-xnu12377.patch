@@ -1,0 +1,354 @@
+diff --git a/kits/XnuPrelink b/kits/XnuPrelink
+--- a/kits/XnuPrelink
++++ b/kits/XnuPrelink
+@@ -1 +1 @@
+-Subproject commit 0ac4483f0ae82dda136c6fb831e43ddeb7924c30
++Subproject commit 0ac4483f0ae82dda136c6fb831e43ddeb7924c30-dirty
+diff --git a/scripts/build-fileset-release-reference.py b/scripts/build-fileset-release-reference.py
+index a33ee77..968ab00 100644
+--- a/scripts/build-fileset-release-reference.py
++++ b/scripts/build-fileset-release-reference.py
+@@ -2,6 +2,7 @@
+ """Build a symbol-bearing RELEASE comparison kernel in an isolated output tree."""
+ import json
+ import os
++import platform
+ import re
+ import shutil
+ import hashlib
+@@ -9,7 +10,9 @@ import argparse
+ import fnmatch
+ import sys
+ from pathlib import Path
++import shlex
+ import subprocess
++import sys
+ 
+ 
+ def file_hash(path):
+@@ -86,6 +89,9 @@ def main():
+     archives = [root/'build/corecrypto-2023/libcorecrypto_kernel_noasm-namespaced.a']
+     forced = [root/f'build/{folder}/{name}' for folder,name in (
+         ('libpthread-kernel','libpthread_kernel.a'),('armdt-platform','libArmDTPlatform.a'),('armcpu','libArmCpu.a'))]
++    lto_linker = os.environ.get('UNIXNU_LTO_LD')
++    if sys.platform == 'linux' and options.lto and (not lto_linker or not Path(lto_linker).is_file()):
++        raise SystemExit('Linux RELEASE-LTO requires UNIXNU_LTO_LD pointing to an LTO-enabled cctools linker')
+     inputs = {
+         'mode': mode,
+         'target': target,
+@@ -97,8 +103,10 @@ def main():
+             ('UNIXNU_IOS_VERSION', '26.0'), ('UNIXNU_XNU_DARWIN', '25.5.0'),
+             ('UNIXNU_XNU_VERSION', '12377.121.6'))},
+         'compiler': subprocess.check_output(['xcrun', 'clang', '--version'], text=True),
++        'lto_linker': {'path': lto_linker, 'sha256': file_hash(Path(lto_linker))} if lto_linker else None,
++        'liblto': {name: os.environ.get(name) for name in ('LIBLTO', 'LIBLTO_PATH')},
+         'environment': {name: value for name, value in os.environ.items()
+-                        if name.startswith(('XNU_', 'RC_', 'CCC_')) or name in ('CC', 'CXX', 'LD')},
++                        if name.startswith(('XNU_', 'RC_', 'CCC_', 'CROSS_')) or name in ('CC', 'CXX', 'LD')},
+     }
+     if reusable(final, cache_record, inputs):
+         print(f'reference inputs and digest match ({mode}): {final}')
+@@ -125,7 +133,7 @@ def main():
+         (output/'source-sha256.json').write_text(json.dumps(manifest,indent=2)+'\n')
+     env = dict(os.environ, KERNEL_SDKROOT=str(sdk),
+                XNU_AVAILABILITY_PL=str(sdk/'usr/local/libexec/availability.pl'))
+-    flags = '-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -DXNU_NATIVE_PAN=1 -DXNU_SOURCE_CORECRYPTO14=1 -DXNU_BOOT_PROGRESS=0'
++    flags = '-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -DXNU_NATIVE_PAN=1 -DXNU_SOURCE_CORECRYPTO14=1 -DXNU_BOOT_PROGRESS=0 -DXNU_FILESET_REFERENCE=1'
+     if os.environ.get('XNU_ARM64_16K_PAGES') == '1':
+         flags += ' -DXNU_ARM64_16K_PAGES=1'
+     args = ['make','-C',str(source),'build','SDKROOT=iphoneos',
+@@ -136,14 +144,29 @@ def main():
+         f'DEPLOYMENT_LINKER_FLAGS=-Wl,-ios_version_min,{os.environ.get("UNIXNU_IOS_VERSION", "26.0")}',
+         f'RC_DARWIN_KERNEL_VERSION={os.environ.get("UNIXNU_XNU_DARWIN", "25.5.0")}',
+         f'RC_ProjectSourceVersion={os.environ.get("UNIXNU_XNU_VERSION", "12377.121.6")}',
+-        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0','MAKEJOBS=-j8',
+-        f'LDFLAGS_KERNEL_LTO=-miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100',
++        f'BUILD_LTO={int(options.lto)}','BOUND_CHECKS=0','BUILD_WERROR=0',f'MAKEJOBS=-j{os.environ.get("JOBS", "6")}',
++        f'LDFLAGS_KERNEL_LTO=-nostdlib -miphoneos-version-min={inputs["versions"]["UNIXNU_IOS_VERSION"]} -Wl,-mllvm,-inline-threshold=100',
+         f'CFLAGS_EXTRA={flags}',
+         'copyio.o_CFLAGS_ADD=-march=armv8.1-a','pcb.o_CFLAGS_ADD=-march=armv8.1-a',
+         'LD_KERNEL_ARCHIVES='+' '.join([f'-L{sdk}/usr/local/lib/kernel','-lfirehose_kernel',
+                                         *map(str,archives),*(f'-Wl,-force_load,{p}' for p in forced)]),
+         'XNU_EXTERNAL_KERNEL_ARCHIVES='+' '.join(map(str,archives+forced)),
+         f'OBJROOT={output}/{mode}-obj',f'SYMROOT={output}/{mode}-sym',f'DSTROOT={output}/{mode}-dst']
++    if platform.system() == 'Linux':
++        clt = os.environ.get('CLT_PREFIX', '/opt/unixnu-linux/CommandLineTools/usr')
++        env.update(PLATFORM='iPhoneOS', HOST_CC=f'{clt}/bin/xnu-host-cc', MIGCOM=f'{clt}/libexec/migcom')
++        phys_mem = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
++        ncpu = str(os.cpu_count() or 4)
++        args += [
++            'TIGHTBEAMC=tightbeamc-not-supported',
++            'BUILD_DSYM=0',
++            f'MEMORY_SIZE={phys_mem}',
++            f'SYSCTL_HW_PHYSICALCPU={ncpu}',
++            f'SYSCTL_HW_LOGICALCPU={ncpu}',
++            f'LD_KERNEL_LIBS={sdk}/usr/local/lib/kernel/libcc_kext.a',
++        ]
++        if options.lto and lto_linker:
++            args.append('LD=' + shlex.join([f'{clt}/bin/clang', '-fuse-ld=' + lto_linker]))
+     (output/f'{mode}-command.json').write_text(json.dumps(args,indent=2)+'\n')
+     with (output/f'{mode}-build.log').open('w') as log:
+         result = subprocess.run(args,cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
+@@ -155,7 +178,7 @@ def main():
+     require_link_phase(output / f'{mode}-obj/RELEASE_ARM64_BCM2837', options.lto,
+                        result.returncode, build_log, output / f'{mode}-build.log')
+     stub_names = sorted(set(re.findall(
+-        r'^\s+"(_(?:native_[a-z0-9_]+|sheng_[a-z0-9_]+|boot_log_[a-z0-9_]+|boot_progress_[a-z0-9_]+|boot_cache_input_capture|cs_native4k_[a-z0-9_]+))"',
++        r'^\s+"(_(?:arm64_platform_[a-z0-9_]+|native_[a-z0-9_]+|sheng_[a-z0-9_]+|boot_log_[a-z0-9_]+|boot_progress_[a-z0-9_]+|boot_cache_input_capture|cs_native4k_[a-z0-9_]+))"',
+         build_log, re.M)))
+     if stub_names:
+         (output / 'native-stubs.c').write_text(''.join(f'long {name[1:]};\n' for name in stub_names))   # the linker names carry the leading underscore
+diff --git a/scripts/build-sheng-source-storage.py b/scripts/build-sheng-source-storage.py
+index d4e2b65..5481c7c 100644
+--- a/scripts/build-sheng-source-storage.py
++++ b/scripts/build-sheng-source-storage.py
+@@ -63,6 +63,88 @@ def weak_defaults(source):
+     return '\n'.join(includes + pragma + lines) + '\n'
+ 
+ 
++def _globalize_macho64_symbol(path: Path, symbol_name: str) -> None:
++    """Promote a local Mach-O 64-bit symbol to external (N_EXT) and update LC_DYSYMTAB + relocs."""
++    data = bytearray(path.read_bytes())
++    magic, _, _, _, ncmds, _, _, _ = struct.unpack_from('<8I', data, 0)
++    if magic != 0xfeedfacf:
++        raise SystemExit(f'{path}: expected 64-bit Mach-O, got {magic:#x}')
++    symtab_off = dysym_off = None
++    sections = []
++    off = 32
++    for _ in range(ncmds):
++        cmd, cmdsize = struct.unpack_from('<II', data, off)
++        if cmd == 0x2:  # LC_SYMTAB
++            symtab_off = off
++        elif cmd == 0xb:  # LC_DYSYMTAB
++            dysym_off = off
++        elif cmd == 0x19:  # LC_SEGMENT_64
++            nsects = struct.unpack_from('<I', data, off + 64)[0]
++            sect_off = off + 72
++            for _ in range(nsects):
++                reloff, nreloc = struct.unpack_from('<II', data, sect_off + 56)
++                if nreloc:
++                    sections.append((reloff, nreloc))
++                sect_off += 80
++        off += cmdsize
++    if symtab_off is None:
++        raise SystemExit(f'{path}: missing LC_SYMTAB')
++    symoff, nsyms, stroff, strsize = struct.unpack_from('<4I', data, symtab_off + 8)
++    entries = []
++    target_idx = None
++    for i in range(nsyms):
++        entry = bytearray(data[symoff + i * 16:symoff + (i + 1) * 16])
++        n_strx, n_type = struct.unpack_from('<IB', entry, 0)
++        end = data.index(0, stroff + n_strx)
++        name = data[stroff + n_strx:end].decode('utf-8', 'replace')
++        if name == symbol_name:
++            target_idx = i
++        entries.append(entry)
++    if target_idx is None:
++        raise SystemExit(f'{path}: symbol {symbol_name} not found in LC_SYMTAB')
++    # Set N_EXT (0x01) and clear N_PEXT (0x10)
++    entries[target_idx][4] = (entries[target_idx][4] & ~0x10) | 0x01
++    if dysym_off is not None:
++        ilocal, nlocal, iextdef, nextdef, iundef, nundef = struct.unpack_from('<6I', data, dysym_off + 8)
++        if ilocal <= target_idx < ilocal + nlocal:
++            new_idx = ilocal + nlocal - 1
++            perm = list(range(nsyms))
++            moved = perm.pop(target_idx)
++            perm.insert(new_idx, moved)
++            old_to_new = {old: new for new, old in enumerate(perm)}
++            entries = [entries[old] for old in perm]
++            struct.pack_into('<4I', data, dysym_off + 8, ilocal, nlocal - 1, iextdef - 1, nextdef + 1)
++            for reloff, nreloc in sections:
++                for r in range(nreloc):
++                    r_addr, r_info = struct.unpack_from('<iI', data, reloff + r * 8)
++                    if (r_info >> 27) & 1:  # r_extern
++                        old_sym = r_info & 0x00ffffff
++                        new_sym = old_to_new[old_sym]
++                        if new_sym != old_sym:
++                            struct.pack_into('<I', data, reloff + r * 8 + 4, (r_info & ~0x00ffffff) | new_sym)
++            ind_off, nind = struct.unpack_from('<II', data, dysym_off + 56)
++            for k in range(nind):
++                val = struct.unpack_from('<I', data, ind_off + k * 4)[0]
++                if val < nsyms:
++                    struct.pack_into('<I', data, ind_off + k * 4, old_to_new[val])
++    for i, entry in enumerate(entries):
++        data[symoff + i * 16:symoff + (i + 1) * 16] = entry
++    path.write_bytes(bytes(data))
++
++
++def _make_late_object(objcopy: str, source_name: str, src: Path, dst: Path) -> None:
++    sym = f'__GLOBAL__sub_I_{source_name}'
++    res = subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
++                          f'--globalize-symbol={sym}', src, dst],
++                         capture_output=True, text=True)
++    if res.returncode == 0:
++        return
++    # Older Linux llvm-objcopy (e.g. LLVM 18) rejects --globalize-symbol on Mach-O;
++    # strip __mod_init_func with llvm-objcopy and promote the symbol directly in Mach-O.
++    subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func', src, dst], check=True)
++    _globalize_macho64_symbol(dst, sym)
++
++
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--tree', type=Path, default=ROOT)
+@@ -298,8 +380,7 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
+         target.check_object(output.read_bytes(), source.name)
+         if source.name in ('IOBlockStorageDevice.cpp', 'NativeUfs.cpp', 'NativeRamBlock.cpp'):
+             late = output.with_suffix('.late.o')
+-            subprocess.run([objcopy, '--remove-section=__DATA,__mod_init_func',
+-                            f'--globalize-symbol=__GLOBAL__sub_I_{source.name}', output, late], check=True)
++            _make_late_object(objcopy, source.name, output, late)
+             output = late
+         objects.append(output)
+         inputs[str(source)] = build.sha(source)
+diff --git a/scripts/build-xnu-4k-baseline.sh b/scripts/build-xnu-4k-baseline.sh
+index e183de2..bdd5ba1 100755
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -75,6 +75,15 @@ if [ "$(uname -s)" = Linux ]; then
+     MEMORY_SIZE="$(( $(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) ))"
+     SYSCTL_HW_PHYSICALCPU="$(nproc)" SYSCTL_HW_LOGICALCPU="$(nproc)"
+     LD_KERNEL_LIBS="$ROOT/.cache/fakeroot/usr/local/lib/kernel/libcc_kext.a")
++  if [ -n "${UNIXNU_KERNEL_LD:-}" ]; then
++    test -x "$UNIXNU_KERNEL_LD"
++    PRIVATE_KERNEL_LD=$(python3 - "$CLT_PREFIX/bin/clang" "$UNIXNU_KERNEL_LD" <<'PY_LD'
++import shlex, sys
++print(shlex.join([sys.argv[1], '-fuse-ld=' + sys.argv[2]]))
++PY_LD
++    )
++    XNU_HOST_MAKE_ARGS+=("LD=$PRIVATE_KERNEL_LD")
++  fi
+ fi
+ # The first pass of a new tree (XNU_BOOTSTRAP=1, set by the unixnu driver) only has to leave the compile records and
+ # link.filelist for the archive builders that run after it, so it links without their archives.
+diff --git a/scripts/linux/prepare-xnu.py b/scripts/linux/prepare-xnu.py
+index efef7a6..026613f 100755
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -9,6 +9,8 @@
+ Each rewrite checks whether it is still needed, so both modes can run on every build.
+ """
+ from pathlib import Path
++import json
++import os
+ import shutil
+ import subprocess
+ import sys
+@@ -109,7 +111,13 @@ def build_cc_kext():
+     # kernel headers (Kernel.framework); inttypes.h, stdio.h and gethostuuid.h come from Libc and Libsyscall, as they
+     # do from an SDK's usr/include.
+     out = FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'
+-    if out.is_file():
++    arch = os.environ.get('UNIXNU_XNU_ARCH', 'arm64')
++    ios_version = os.environ.get('UNIXNU_IOS_VERSION', '17.0')
++    inputs = {'arch': arch, 'ios_version': ios_version, 'llvm_commit': LLVM_COMMIT,
++              'compiler': os.environ.get('CROSS_CLANG', 'xcrun clang'),
++              'cross_extra_flags': os.environ.get('CROSS_EXTRA_FLAGS', '')}
++    stamp = out.with_suffix('.inputs.json')
++    if out.is_file() and stamp.is_file() and json.loads(stamp.read_text()) == inputs:
+         return
+     src = ROOT / '.cache/linux'
+     fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+@@ -120,7 +128,7 @@ def build_cc_kext():
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+     for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++        subprocess.run(['xcrun', 'clang', '-target', os.environ.get('DARWIN_TRIPLE', 'arm64-apple-ios17.0'), '-arch', os.environ.get('UNIXNU_XNU_ARCH', 'arm64'), '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',
+@@ -128,6 +136,7 @@ def build_cc_kext():
+     subprocess.run(['xcrun', 'libtool', '-static', '-o', out, *(objects / f'{n}.o' for n in PROFILE_SOURCES)],
+                    check=True)
+     info(f'libcc_kext.a: {out}')
++    stamp.write_text(json.dumps(inputs, indent=2) + '\n')
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/scripts/unixnu/ipsw.py b/scripts/unixnu/ipsw.py
+index ebebe95..02f3b11 100644
+--- a/scripts/unixnu/ipsw.py
++++ b/scripts/unixnu/ipsw.py
+@@ -338,7 +338,16 @@ def decrypt_aea(path):
+                 and data.get('size') == out.stat().st_size:
+             return out
+     if platform.system() != 'Darwin':
+-        raise Error(f'{path.name} is AEA encrypted; decrypting it needs macOS /usr/bin/aea')
++        ipsw = tool('ipsw', 'Linux AEA decryption requires blacktop/ipsw (ipsw fw aea)')
++        log(f'ipsw: decrypting {path.name} via Linux ipsw fw aea')
++        result = subprocess.run([ipsw, 'fw', 'aea', '--output', str(path.parent), str(path)],
++                                capture_output=True, text=True)
++        if result.returncode or not out.is_file():
++            raise Error(f'ipsw fw aea decrypt of {path.name} failed: {result.stderr.strip()[-300:]}')
++        source = json.loads(path.with_suffix(path.suffix + '.json').read_text())
++        record.write_text(json.dumps({'member': source.get('member'), 'aea_sha256': source.get('sha256'),
++                                      'size': out.stat().st_size, 'sha256': sha256_file(out)}, indent=2) + '\n')
++        return out
+     tool('aea', 'macOS /usr/bin/aea decrypts AEA disk images')
+     ipsw = tool('ipsw', 'the ipsw tool fetches the AEA key (brew install blacktop/tap/ipsw)')
+     log(f'ipsw: fetching the AEA key of {path.name}')
+diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
+index 43e7a3d..587585a 100644
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -112,14 +112,33 @@ def linux_env(ctx):
+         if not path.exists():
+             raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
+     fakeroot = ctx.tree / '.cache/fakeroot'
+-    return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
+-            'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
+-            'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
+-            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': '17.0',
+-            'UNIXNU_PLATFORM_PATH': str(fakeroot / 'Platforms/iPhoneOS.platform'),
+-            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': 'arm64-apple-ios17.0',
+-            'CROSS_EXTRA_FLAGS': '-mllvm -disable-atexit-based-global-dtor-lowering',
+-            'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}
++    arch = 'arm64'
++    ios_ver = '17.0'
++    if ctx.schema_version == 2:
++        arch = load_toml(ctx.profile_roots['arch'] / 'profile.toml').get('arch', {}).get('name', 'arm64')
++        ios_ver = ctx.board.get('os', {}).get('ios_version', '17.0')
++    extra_flags = '-mllvm -disable-atexit-based-global-dtor-lowering'
++    if arch == 'arm64e':
++        extra_flags = ('-fptrauth-function-pointer-type-discrimination '
++                       '-mllvm -disable-atexit-based-global-dtor-lowering '
++                       '-D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1')
++    env = {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
++           'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
++           'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
++           'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': ios_ver,
++           'UNIXNU_PLATFORM_PATH': str(fakeroot / 'Platforms/iPhoneOS.platform'),
++           'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': f'{arch}-apple-ios{ios_ver}',
++           'CROSS_EXTRA_FLAGS': extra_flags,
++           'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}
++    lto_ld = toolchain / 'lto-ld/bin/ld'
++    liblto = toolchain / 'llvm/lib/libLTO.so'
++    if lto_ld.is_file():
++        env['UNIXNU_KERNEL_LD'] = str(lto_ld)
++        if liblto.is_file():
++            env['UNIXNU_LTO_LD'] = str(lto_ld)
++            env['LIBLTO'] = str(liblto)
++            env['LIBLTO_PATH'] = str(liblto)
++    return env
+ 
+ 
+ def archive_plan(ctx):
+@@ -285,6 +304,8 @@ def build(ctx, modules):
+     env.update(version_env(modules, ctx))
+     if ctx.schema_version == 2:
+         env['UNIXNU_PATCH_LIST'] = str(patches.prepare(ctx, modules, env=env))
++        if platform.system() == 'Linux':
++            run(['python3', ctx.tree / 'scripts/linux/prepare-xnu.py', 'source'], cwd=ctx.tree, env=env)
+         generated = ctx.tree / 'build/generated'
+         generated.mkdir(parents=True, exist_ok=True)
+         env['UNIXNU_GENERATED_DIR'] = str(generated)
+@@ -301,7 +322,7 @@ def build(ctx, modules):
+     framework = ctx.tree / '.cache/fakeroot/System/Library/Frameworks/Kernel.framework/Versions/A'
+     headers_ready = any((framework / directory / 'kern/clock.h').is_file()
+                         for directory in ('Headers', 'PrivateHeaders'))
+-    if not record.is_file() or not headers_ready:
++    if not record.is_file() or not (obj_dir / 'link.filelist').is_file() or not headers_ready:
+         # The archive builders and the boot progress layer read compile records of the XNU build, which only an earlier
+         # pass leaves behind. A first build from scratch therefore runs one pass without them; XNU_BOOTSTRAP makes it
+         # skip the archive checks and link without the archives, so it stops at the link and only the records are

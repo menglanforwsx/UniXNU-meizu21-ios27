@@ -1,0 +1,16 @@
+# SM8650 UEFI leaves UFS stream 0x60 mapped on a low apps_smmu context bank.
+# Allow planUfsSmmu's fallback pass to retarget a single unmasked stream 0x60 entry
+# from any existing firmware bank onto a free high VA64 bypass bank (leaving the
+# firmware context bank itself completely untouched, matching GiuliaSmmuTakeover.h).
+diff --git a/SmmuTakeover.h b/SmmuTakeover.h
+--- a/SmmuTakeover.h
++++ b/SmmuTakeover.h
+@@ -102,7 +102,7 @@ static UfsSmmuPlan planUfsSmmu(uint16_t stream, uint64_t dma, uint64_t bytes, Re
+     if (!retryable(next.error)) break;
+   }
+   for (unsigned attempt = 0; startFromTop && attempt < kBankAttempts; ++attempt) {
+-    UfsSmmuPlan next = planUfsSmmuBank(stream, dma, bytes, read, startFromTop + attempt, startFromTop + kBankAttempts);
++    UfsSmmuPlan next = planUfsSmmuBank(stream, dma, bytes, read, startFromTop + attempt, 128);
+     if (!next.error) return next;
+     if (!retryable(next.error)) break;
+   }

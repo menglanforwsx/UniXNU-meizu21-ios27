@@ -1,0 +1,151 @@
+schema_version = 2
+
+[board]
+example = false
+name = "meizu21"
+soc = "SM8650"
+soc_source = "sm8650"
+os_profile = "ios-27.0.1-24A446-v57ap"
+description = "Meizu 21 (M2461, SM8650, 12 GB / 512 GB, Flyme 12.6.0.0A)"
+kit = "meizu21"
+
+[arch]
+# Hybrid 16 KiB CPU + 4 KiB GPU SMMU page tables.
+page_size = 16384
+
+[userdata]
+# Hardware-verified live 512 GB UFS LUN 0 userdata (/dev/block/sda24) via TWRP sgdisk --info=24.
+first_lba = 2583144
+last_lba = 123365370
+lba_bytes = 4096
+
+[components]
+# Stage 2: CPU/DT/GOP/prelink + ShengUfs/VerifiedRoot/RamBlock source storage.
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "XnuPrelink",
+  "DarwinBoot",
+  "ShengUfs",
+  "VerifiedRoot",
+  "RamBlock",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+]
+
+[kernel]
+defconfig = "meizu21_defconfig"
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-libpthread-kernel.py",
+  "build-sheng-source-storage.py --tree .",
+  "component:AppleKeyStoreState",
+  "build-fileset-release-reference.py --tree . --lto",
+]
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8650.config", "os:configs/ios.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+
+[kernel.embedded_components]
+ShengUfs = "build-sheng-source-storage.py --tree ."
+RamBlock = "build-sheng-source-storage.py --tree ."
+
+[device_tree]
+source = "device:dts/meizu21.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+# Uses Mu-Silicium uefi-sheng patched with Yish1/UniXNU-meizu21's uefi-meizu21-native.patch + Format 2 DXE fixes.
+config = "meizu21"
+dsc = "Platforms/Meizu/meizu21Pkg/meizu21.dsc"
+fd = "Build/meizu21Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+packages = [
+  "{uefi}",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Platforms/Meizu",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+  "{edk2}",
+]
+
+[firmware.defines]
+DEVICE_MODEL = "meizu21"
+ENABLE_SECUREBOOT = "0"
+
+[bootimg]
+dtb = ".cache/firmware/stock-firmware.dtb"
+# Meizu 21 boot partition is 96 MiB (0x6000000); final image is sealed with stock AVB footer via scripts/seal-meizu21-avb.py.
+max_image_bytes = 98566144
+
+[bootimg.image]
+header_version = 4
+os_version = "14.0.0"
+os_patch_level = "2023-10"
+embed_ramdisk_in_kernel = true
+ramdisk_compression = "uefi-chunks"
+ramdisk_max_bytes = 54525952
+kernel_compression = "gzip"
+append_dtb = true
+
+[payload]
+volume = "MEIZU21"
+size_mib = 128
+loader = "firmware"
+title = "Meizu 21 iOS 27.0.1: UniXNU"
+panic_screen = true
+root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
+kernel_args = [
+  "-v",
+  "serial=3",
+  "debug=0x14e",
+  "window-auto=0",
+  "kt_fixed_zones=120",
+  "use_contiguous_hint=0",
+  "native-source-storage=1",
+  "native-ufs-root=1",
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+]
+
+[payload.adt]
+chip_id = "8150"
+unique_chip_id = "required"
+# 8 GiB zero-hole contiguous window inside live 9 GiB bank 0x8c0000000..0xb00000000 (paired with nuwa-zone-map-va.patch).
+owned_memory_size = "0x200000000"
+owned_memory_floor = "0x8c0000000"
+owned_memory_excluded_ranges = 64
+loader_inputs = true
+
+[adt.defaults.u32]
+vmm-present = 1
+sleep-disabled = 1
+
+[adt.product.string]
+model = "V57AP"
+"artwork-display-gamut" = "sRGB"
+"compatible-device-fallback" = "iPhone17,1"
+"sub-product-type" = "iPhone18,3"
+
+[adt.product.u32]
+"udid-version" = 2
+"thin-bezel" = 1
+"artwork-device-subtype" = 2622
+"artwork-scale-factor" = 3
+"oled-display" = 1
+"large-format-phone" = 0
+
+[package]
+unixnu = "../UniXNU"
+boot_partition_bytes = 100663296
+
+[package.defconfig]
+"ios-27.0.1-24A446-v57ap" = "meizu21_defconfig"

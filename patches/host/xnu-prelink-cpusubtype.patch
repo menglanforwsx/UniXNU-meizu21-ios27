@@ -1,0 +1,12 @@
+diff --git a/fileset_emit.py b/fileset_emit.py
+index bf1cdd7..99fd755 100755
+--- a/fileset_emit.py
++++ b/fileset_emit.py
+@@ -591,6 +591,7 @@ class Emit:
+         struct.pack_into('<II', self.data, at + 16, len(rebuilt), len(payload))
+         flags, = struct.unpack_from('<I', self.data, at + 24)
+         struct.pack_into('<I', self.data, at + 24, flags | MH_DYLIB_IN_CACHE)
++        struct.pack_into('<I', self.data, at + 8, struct.unpack_from('<I', self.data, 8)[0])
+ 
+     def patch_headers(self):
+         """Repoint the kernel entry, add native segments, grow linkedit, move the entry PC."""

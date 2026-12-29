@@ -1,0 +1,10 @@
+# Stage 1 + Stage 2 device patches for Meizu 21 (SM8650, 12 GB, 512 GB UFS)
+# Note: fuxi-ios27-bringup.patch supersedes kernel-stack-shift.patch;
+# arch:patches/xnu/series already includes vm-apple-protect-decrypt-err.patch.
+armcpu-weak-hook-defaults.patch
+fuxi-source-storage.patch
+fuxi-ios27-bringup.patch
+fuxi-watchdog-policy.patch
+fuxi-dataprotect-create.patch
+fuxi-window-memory-excluded-ranges.patch
+nuwa-zone-map-va.patch
