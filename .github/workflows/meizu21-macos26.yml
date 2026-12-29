@@ -8,15 +8,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Build scope: userspace-only, kernel-only, kernel-and-userspace, seed-and-kernel, or seed-only"
+        description: "Build scope: wifi-bt-only, userspace-only, kernel-only, kernel-and-userspace, seed-and-kernel, or seed-only"
         type: choice
-        options: ["userspace-only", "kernel-only", "kernel-and-userspace", "seed-and-kernel", "seed-only"]
+        options: ["wifi-bt-only", "userspace-only", "kernel-only", "kernel-and-userspace", "seed-and-kernel", "seed-only"]
         default: "kernel-and-userspace"
       runner:
         description: "GitHub-hosted macOS runner label"
         type: choice
-        options: ["macos-latest", "macos-26"]
-        default: "macos-latest"
+        options: ["macos-15", "macos-15-intel", "macos-26-intel", "macos-latest", "macos-26"]
+        default: "macos-15"
+      extra_cdhash:
+        description: "Optional 40-hex CDHash to include in owner-trust.bundle (for wifi-bt-only mode)"
+        type: string
+        default: ""
       data_gib:
         description: "Logical APFS Data volume size in GiB (430 fits safely in 512 GB userdata)"
         type: string
@@ -74,23 +78,33 @@ jobs:
 
       - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw, rust/cmake/ninja/meson/bison)
         run: |
-          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw cmake ninja meson bison pkgconf rustup openssl@3 zstd unifdef glslang
-          PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
-          PY_BIN="$(brew --prefix python@3.13)/bin"
-          LLVM_BIN="$(brew --prefix llvm)/bin"
-          BISON_BIN="$(brew --prefix bison)/bin"
-          printf '%s\n%s\n%s\n%s\n%s\n' "$HOME/.cargo/bin" "$BISON_BIN" "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$BISON_BIN:$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
-          python3 -m pip install --break-system-packages --quiet mako pyyaml
-          python3 --version
-          which llvm-objcopy ipsw hdiutil aea cmake ninja meson bison rustup
+          if [ "${{ inputs.mode }}" = "wifi-bt-only" ]; then
+            brew install python@3.13 blacktop/tap/ipsw pkgconf openssl@3 zstd
+            PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
+            PY_BIN="$(brew --prefix python@3.13)/bin"
+            printf '%s\n%s\n' "$PY_LIBEXEC" "$PY_BIN" >> "$GITHUB_PATH"
+            export PATH="$PY_LIBEXEC:$PY_BIN:$PATH"
+            python3 --version
+            which ipsw hdiutil aea
+          else
+            brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw cmake ninja meson bison pkgconf rustup openssl@3 zstd unifdef glslang
+            PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
+            PY_BIN="$(brew --prefix python@3.13)/bin"
+            LLVM_BIN="$(brew --prefix llvm)/bin"
+            BISON_BIN="$(brew --prefix bison)/bin"
+            printf '%s\n%s\n%s\n%s\n%s\n' "$HOME/.cargo/bin" "$BISON_BIN" "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$BISON_BIN:$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
+            python3 -m pip install --break-system-packages --quiet mako pyyaml
+            python3 --version
+            which llvm-objcopy ipsw hdiutil aea cmake ninja meson bison rustup
+          fi
 
       - name: fetch feeds and apply SM8650 ShengUfs SMMU + XnuPrelink patches
         working-directory: UniXNU
         run: |
           ./unixnu defconfig -D ../device meizu21_defconfig
           ./unixnu fetch -D ../device
-          if [ "${{ inputs.mode || 'kernel-and-userspace' }}" != "kernel-only" ]; then
+          if [ "${{ inputs.mode || 'kernel-and-userspace' }}" != "kernel-only" ] && [ "${{ inputs.mode }}" != "wifi-bt-only" ]; then
             NM_DIR=$(ls -d drivers/NativeMetal out/feeds/NativeMetal* 2>/dev/null | head -n 1 || true)
             RUST_CHANNEL="stable"
             if [ -n "$NM_DIR" ] && [ -f "$NM_DIR/rust-toolchain.toml" ]; then
@@ -126,7 +140,7 @@ jobs:
           grep CONFIG_XNU_OWNER_DATA_VOLUME_UUID configs/meizu21_defconfig
 
       - name: build Apple-clang 0-stub LTO kernel (Stage 3B full peripherals)
-        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only' && (inputs.mode || 'kernel-and-userspace') != 'userspace-only'
+        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only' && (inputs.mode || 'kernel-and-userspace') != 'userspace-only' && (inputs.mode || 'kernel-and-userspace') != 'wifi-bt-only'
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -138,16 +152,24 @@ jobs:
           cp -f "$GITHUB_WORKSPACE/$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" "$GITHUB_WORKSPACE/artifacts/root-policies.bin"
 
       - name: build Stage 3B cloud userspace addon (NativeAdrenoMetal + Wi-Fi/BT + owner trustcache)
-        if: (inputs.mode || 'kernel-and-userspace') == 'kernel-and-userspace' || (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel' || (inputs.mode || 'kernel-and-userspace') == 'userspace-only'
+        if: (inputs.mode || 'kernel-and-userspace') == 'kernel-and-userspace' || (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel' || (inputs.mode || 'kernel-and-userspace') == 'userspace-only' || (inputs.mode || 'kernel-and-userspace') == 'wifi-bt-only'
         working-directory: device
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          EXTRA_ARGS=()
+          if [ "${{ inputs.mode }}" = "wifi-bt-only" ]; then
+            EXTRA_ARGS+=(--skip-metal)
+          fi
+          if [ -n "${{ inputs.extra_cdhash }}" ]; then
+            EXTRA_ARGS+=(--extra-cdhash "${{ inputs.extra_cdhash }}")
+          fi
           python3 scripts/build-meizu21-cloud-userspace.py \
             --unixnu "$GITHUB_WORKSPACE/UniXNU" \
             --out "$GITHUB_WORKSPACE/artifacts" \
             --os-profile "$OS_PROFILE" \
-            --pagesize 16384
+            --pagesize 16384 \
+            "${EXTRA_ARGS[@]}"
 
       - name: upload artifacts
         if: always()

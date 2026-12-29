@@ -172,6 +172,10 @@ def main() -> None:
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--os-profile', default='ios-27.0.1-24A446-v57ap')
     ap.add_argument('--pagesize', type=int, default=16384, choices=(4096, 16384))
+    ap.add_argument('--skip-metal', action='store_true',
+                    help='Skip building NativeAdrenoMetal.bundle (when merging an already-built Metal addon locally)')
+    ap.add_argument('--extra-cdhash', action='append', default=[],
+                    help='Additional 40-hex CDHash(es) to include in owner-trust.bundle (e.g. prebuilt NativeAdrenoMetal)')
     args = ap.parse_args()
 
     unixnu = args.unixnu.resolve()
@@ -180,7 +184,7 @@ def main() -> None:
     os_dmg, trust_modules = locate_os_dmg(unixnu, args.os_profile)
     print(f'OS DMG: {os_dmg} ({os_dmg.stat().st_size} B), trust modules: {len(trust_modules)}')
 
-    nm_dir = find_component(unixnu, 'NativeMetal')
+    nm_dir = None if args.skip_metal else find_component(unixnu, 'NativeMetal')
     ath_dir = find_component(unixnu, 'Ath12kWifi')
     qbt_dir = find_component(unixnu, 'QcaBluetooth')
 
@@ -189,16 +193,19 @@ def main() -> None:
         addon = out / 'meizu21-cloud-userspace-addon.bin'
         addon.unlink(missing_ok=True)
 
-        # 1. NativeAdrenoMetal.bundle (ios27, 16 KiB signed)
-        plugin_dir = unixnu / 'build/native-metal-plugin-ios27'
-        bundle = plugin_dir / 'NativeAdrenoMetal.bundle'
-        run(sys.executable, unixnu / 'scripts/build-native-metal-plugin.py',
-            '--target', 'ios27', '--out', bundle, '--pagesize', str(args.pagesize),
-            '--source', nm_dir, cwd=unixnu)
-        cand = work / 'metal-addon.bin'
-        run(sys.executable, unixnu / 'scripts/make-gpu-addon.py', '--publish', '--no-daemon', cand,
-            cwd=unixnu, env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin_dir)))
-        cand.replace(addon)
+        # 1. NativeAdrenoMetal.bundle (ios27, 16 KiB signed) — or empty seed when --skip-metal is passed
+        if args.skip_metal:
+            addon.write_bytes(b'NGPUADD2' + struct.pack('<IIQ', 0, 0, 24))
+        else:
+            plugin_dir = unixnu / 'build/native-metal-plugin-ios27'
+            bundle = plugin_dir / 'NativeAdrenoMetal.bundle'
+            run(sys.executable, unixnu / 'scripts/build-native-metal-plugin.py',
+                '--target', 'ios27', '--out', bundle, '--pagesize', str(args.pagesize),
+                '--source', nm_dir, cwd=unixnu)
+            cand = work / 'metal-addon.bin'
+            run(sys.executable, unixnu / 'scripts/make-gpu-addon.py', '--publish', '--no-daemon', cand,
+                cwd=unixnu, env=dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin_dir)))
+            cand.replace(addon)
 
         # 2. Wi-Fi userspace (unixnu-wpa_supplicant + launchd plist; NO OEM firmware blobs!)
         wifi_stage = work / 'wifi'
@@ -274,7 +281,7 @@ def main() -> None:
         cand2.replace(addon)
 
         # 4. Owner trustcache (Apple IPSW trustcaches + all owner Mach-O & launchd.plist CDHashes)
-        hashes = addon_hashes(addon, work / 'verify')
+        hashes = sorted(set(addon_hashes(addon, work / 'verify')) | {h.strip().lower() for h in args.extra_cdhash if h.strip()})
         apple_trust = work / 'apple-trust.bundle'
         run(sys.executable, unixnu / 'scripts/bundle-ipsw-trust.py', apple_trust, *trust_modules, cwd=unixnu)
         owner_trust = out / 'owner-trust.bundle'
