@@ -76,16 +76,26 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
+      - name: setup python 3.13 (fast zero-brew path for wifi-bt-only)
+        if: inputs.mode == 'wifi-bt-only'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw, rust/cmake/ninja/meson/bison)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ inputs.mode }}" = "wifi-bt-only" ]; then
-            brew install python@3.13 blacktop/tap/ipsw pkgconf openssl@3 zstd
-            PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
-            PY_BIN="$(brew --prefix python@3.13)/bin"
-            printf '%s\n%s\n' "$PY_LIBEXEC" "$PY_BIN" >> "$GITHUB_PATH"
-            export PATH="$PY_LIBEXEC:$PY_BIN:$PATH"
+            mkdir -p "$HOME/.local/bin"
+            gh release download -R blacktop/ipsw -p 'ipsw_*_macOS_universal.tar.gz' -D /tmp/ipsw-dl
+            tar -xzf /tmp/ipsw-dl/ipsw_*_macOS_universal.tar.gz -C "$HOME/.local/bin" ipsw
+            chmod +x "$HOME/.local/bin/ipsw"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.local/bin:$PATH"
             python3 --version
-            which ipsw hdiutil aea
+            ipsw --version
+            which ipsw hdiutil aea codesign plutil
           else
             brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw cmake ninja meson bison pkgconf rustup openssl@3 zstd unifdef glslang
             PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
