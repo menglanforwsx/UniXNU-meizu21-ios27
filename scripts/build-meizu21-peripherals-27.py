@@ -109,6 +109,7 @@ def main() -> None:
     ioa2_dir = resolve_driver('NativeIOA2Audio')
     wifi_dir = resolve_driver('Ath12kWifi')
     qbt_dir = resolve_driver('QcaBluetooth')
+    qsh_dir = resolve_driver('QcomQshSensors')
 
     objects: list[Path] = []
 
@@ -201,6 +202,48 @@ def main() -> None:
     compile_from_record(cxx_rec, pkg / 'BluetoothProbe.cpp', OUT / 'BluetoothProbe.o', extra=qbt_inc)
     compile_from_record(bsd_rec, pkg / 'BluetoothFirmware.c', OUT / 'BluetoothFirmware.o', extra=qbt_inc)
     objects += [OUT / 'BluetoothProbe.o', OUT / 'BluetoothFirmware.o']
+
+    # 6. Stage 3C: Battery (PMIC GLINK battmgr), ICS RT6010 Haptics, TSENS Thermal + 4-domain EPSS DVFS
+    compile_from_record(c_rec, pkg / 'MeizuBattmgr.c', OUT / 'MeizuBattmgr.o', extra=adsp_inc)
+    compile_from_record(cxx_rec, pkg / 'MeizuBattery.cpp', OUT / 'MeizuBattery.o', extra=adsp_inc)
+    strip_mod_init(objcopy, OUT / 'MeizuBattery.o', OUT / 'MeizuBattery.late.o', 'MeizuBattery.cpp')
+    compile_from_record(cxx_rec, pkg / 'BatteryProbe.cpp', OUT / 'BatteryProbe.o', extra=adsp_inc)
+    compile_from_record(c_rec, pkg / 'MeizuRt6010.c', OUT / 'MeizuRt6010.o', extra=adsp_inc)
+    compile_from_record(cxx_rec, pkg / 'MeizuHapticsProbe.cpp', OUT / 'MeizuHapticsProbe.o',
+                        extra=['-I', pkg, '-I', ioa2_dir / 'include'])
+    compile_from_record(c_rec, pkg / 'MeizuThermalDvfs.c', OUT / 'MeizuThermalDvfs.o', extra=adsp_inc)
+    compile_from_record(cxx_rec, pkg / 'MeizuPowerProbe.cpp', OUT / 'MeizuPowerProbe.o', extra=adsp_inc)
+    objects += [
+        OUT / 'MeizuBattmgr.o', OUT / 'MeizuBattery.late.o', OUT / 'BatteryProbe.o',
+        OUT / 'MeizuRt6010.o', OUT / 'MeizuHapticsProbe.o',
+        OUT / 'MeizuThermalDvfs.o', OUT / 'MeizuPowerProbe.o',
+    ]
+
+    # 7. Stage 3D: SM8650 QSH/SSC Sensors (FastRPC + QRTR + Compass + ALS/Prox/Accel/Gyro/Orient)
+    qsh_out = OUT / 'qcom-qsh-sensors'
+    qsh_out.mkdir(parents=True, exist_ok=True)
+    rpc_src = (qsh_dir / 'FuxiSensorsRpc.cpp').read_text()
+    old_arena = 'constexpr uint64_t kArenaPa = 0xd0800000ULL;'
+    new_arena = 'constexpr uint64_t kArenaPa = 0xd5800000ULL; /* Meizu 21 D230 DRAM 3 (0xd5100000..0xd8000000) */'
+    old_streams = 'constexpr uint16_t kStreams[] = {0x1004u, 0x1084u, 0x1064u};'
+    new_streams = 'constexpr uint16_t kStreams[] = {0x1004u, 0x1084u, 0x1044u, 0x1064u}; /* Meizu 21 cb11 */'
+    if rpc_src.count(old_arena) != 1 or rpc_src.count(old_streams) != 1:
+        sys.exit('FuxiSensorsRpc.cpp SM8650 arena/stream patch mismatch')
+    staged_rpc = qsh_out / 'FuxiSensorsRpc.cpp'
+    staged_rpc.write_text(rpc_src.replace(old_arena, new_arena, 1).replace(old_streams, new_streams, 1))
+
+    qsh_inc = ['-I', pkg, '-I', qsh_dir]
+    compile_from_record(cxx_rec, staged_rpc, qsh_out / 'FuxiSensorsRpc.o', extra=qsh_inc)
+    compile_from_record(bsd_rec, qsh_dir / 'fuxi_sensors.c', qsh_out / 'fuxi_sensors.o', extra=qsh_inc)
+    objects += [qsh_out / 'FuxiSensorsRpc.o', qsh_out / 'fuxi_sensors.o']
+    for name in (
+        'SensorsRpc.c', 'SensorsPack.c', 'SensorsSsc.c', 'SensorsPb.c',
+        'SensorsCore.c', 'SensorsFixed.c', 'SensorsOrient.c', 'SensorsHid.c',
+        'SensorsCompass.c', 'FuxiSensorsHidLog.c',
+    ):
+        obj = qsh_out / (Path(name).stem + '.o')
+        compile_from_record(c_rec, qsh_dir / name, obj, extra=qsh_inc)
+        objects.append(obj)
 
     archive = OUT / 'libMeizu21Peripherals.a'
     archive.unlink(missing_ok=True)

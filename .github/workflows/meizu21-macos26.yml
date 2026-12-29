@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Build scope: kernel-and-userspace (Stage 3B reusing pinned Data UUID), seed-and-kernel, or seed-only"
+        description: "Build scope: kernel-only (fast kernel rebuild), kernel-and-userspace, seed-and-kernel, or seed-only"
         type: choice
-        options: ["kernel-and-userspace", "seed-and-kernel", "seed-only"]
+        options: ["kernel-only", "kernel-and-userspace", "seed-and-kernel", "seed-only"]
         default: "kernel-and-userspace"
       runner:
         description: "GitHub-hosted macOS runner label"
@@ -38,6 +38,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: device
+
+      - name: checkout QcomQshSensors (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/QcomQshSensors
+          ref: 6fd6328913a59247ad386d10496faa49011738b8
+          path: device/drivers/QcomQshSensors
 
       - name: checkout UniXNU core (pinned)
         uses: actions/checkout@v4
@@ -83,15 +90,17 @@ jobs:
         run: |
           ./unixnu defconfig -D ../device meizu21_defconfig
           ./unixnu fetch -D ../device
-          NM_DIR=$(ls -d drivers/NativeMetal out/feeds/NativeMetal* 2>/dev/null | head -n 1 || true)
-          RUST_CHANNEL="stable"
-          if [ -n "$NM_DIR" ] && [ -f "$NM_DIR/rust-toolchain.toml" ]; then
-            RUST_CHANNEL=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$NM_DIR/rust-toolchain.toml').read_text()).get('toolchain', {}).get('channel', 'stable'))")
+          if [ "${{ inputs.mode || 'kernel-and-userspace' }}" != "kernel-only" ]; then
+            NM_DIR=$(ls -d drivers/NativeMetal out/feeds/NativeMetal* 2>/dev/null | head -n 1 || true)
+            RUST_CHANNEL="stable"
+            if [ -n "$NM_DIR" ] && [ -f "$NM_DIR/rust-toolchain.toml" ]; then
+              RUST_CHANNEL=$(python3 -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('$NM_DIR/rust-toolchain.toml').read_text()).get('toolchain', {}).get('channel', 'stable'))")
+            fi
+            echo "Installing Rust toolchain: $RUST_CHANNEL (+ rust-src)"
+            rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+            rustup default "$RUST_CHANNEL"
+            rustc --version
           fi
-          echo "Installing Rust toolchain: $RUST_CHANNEL (+ rust-src)"
-          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
-          rustup default "$RUST_CHANNEL"
-          rustc --version
           SHENG_UFS=$(ls -d out/feeds/ShengUfs* | head -n 1)
           echo "Patching $SHENG_UFS for SM8650 UEFI low-bank SMMU retarget"
           git -C "$SHENG_UFS" apply --check "$GITHUB_WORKSPACE/device/patches/sheng-ufs/sm8650-smmu-retarget.patch"
@@ -102,7 +111,7 @@ jobs:
           ./unixnu ipsw fetch -D ../device
 
       - name: generate APFS Data seed (DBRDISK1) and pin UUID
-        if: (inputs.mode || 'kernel-and-userspace') != 'kernel-and-userspace'
+        if: (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel' || (inputs.mode || 'kernel-and-userspace') == 'seed-only'
         working-directory: device
         run: |
           mkdir -p ../artifacts
@@ -129,7 +138,7 @@ jobs:
           cp -f "$GITHUB_WORKSPACE/$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" "$GITHUB_WORKSPACE/artifacts/root-policies.bin"
 
       - name: build Stage 3B cloud userspace addon (NativeAdrenoMetal + Wi-Fi/BT + owner trustcache)
-        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only'
+        if: (inputs.mode || 'kernel-and-userspace') == 'kernel-and-userspace' || (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel'
         working-directory: device
         env:
           GITHUB_TOKEN: ${{ github.token }}

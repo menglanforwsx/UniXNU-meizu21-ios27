@@ -83,6 +83,16 @@ extern "C" void sm8550_apps_smmu_unlock(void) {
     if (lock) IOLockUnlock(lock);
 }
 
+extern "C" bool sm8550_gcc_update32(volatile uint32_t *reg, uint32_t clear_mask, uint32_t set_mask) {
+    if (!reg) return false;
+    meizu_wcn_rsc_lock(1);
+    const uint32_t v = (*reg & ~clear_mask) | set_mask;
+    *reg = v;
+    barrier();
+    meizu_wcn_rsc_lock(0);
+    return true;
+}
+
 extern "C" void native_tb321fu_rsc_lock(bool take) {
     meizu_wcn_rsc_lock(take ? 1 : 0);
 }

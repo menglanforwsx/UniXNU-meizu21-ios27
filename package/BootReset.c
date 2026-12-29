@@ -7,6 +7,7 @@
 enum {
     PsciVersion = 0x84000000u,
     PsciFeatures = 0x8400000au,
+    PsciSystemOff = 0x84000008u,
     PsciSystemReset = 0x84000009u,
     PsciSystemReset2_32 = 0x84000012u,
     PsciSystemReset2_64 = 0xc4000012u,
@@ -62,4 +63,9 @@ int boot_reset_bootloader(char *text, unsigned cap) {
 
 void boot_reset_psci_emergency(void) {
     psci(PsciSystemReset, 0);
+}
+
+void boot_reset_psci_poweroff(void) {
+    psci(PsciSystemOff, 0);
+    for (;;) __asm__ volatile("wfi");
 }

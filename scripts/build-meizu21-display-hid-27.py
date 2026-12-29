@@ -697,6 +697,15 @@ def emit_hid_archive(cxx_rec, macos_sdk: Path, ios_sdk: Path, objcopy: Path) -> 
         'typedef uint32_t IOHIDProximityDetectionMask;\n'
         'typedef double IOHIDDouble;\n'
         'typedef double IOHIDFloat;\n'
+        'enum {\n'
+        '    kIOHIDEventTypeNULL = 0,\n'
+        '    kIOHIDEventTypeAmbientLightSensor = 12,\n'
+        '    kIOHIDEventTypeTemperature = 15,\n'
+        '};\n'
+        'enum {\n'
+        '    kIOHIDEventOptionNone = 0,\n'
+        '    kIOHIDEventOptionContinuousTime = (1u << 23),\n'
+        '};\n'
         '#endif\n'
     )
     sdk_kernel = macos_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
@@ -713,20 +722,37 @@ def emit_hid_archive(cxx_rec, macos_sdk: Path, ios_sdk: Path, objcopy: Path) -> 
     staged_nhi = OUT_HID / 'NativeHidInput.cpp'
     staged_nhi.write_text(nhi_text.replace(old_edge, new_edge, 1))
 
+    qsh_dir = None
+    for cand in (DEVICE / 'drivers/QcomQshSensors', ROOT / 'drivers/QcomQshSensors', ROOT / 'refer/QcomQshSensors'):
+        if (cand / 'QcomQshHidService.cpp').is_file():
+            qsh_dir = cand.resolve()
+            break
+    if qsh_dir is None and (ROOT / 'out/feeds').is_dir():
+        hits = sorted((ROOT / 'out/feeds').glob('QcomQshSensors-*'))
+        if hits and (hits[0] / 'QcomQshHidService.cpp').is_file():
+            qsh_dir = hits[0].resolve()
+    require(qsh_dir is not None, 'missing drivers/QcomQshSensors checkout')
+
     hid_inc = ['-DNATIVE_HID_SOURCE_API=1', '-Wno-deprecated-declarations', '-I', include, '-idirafter', sdk_kernel]
     nhi_obj = OUT_HID / 'NativeHidInput.o'
     btn_obj = OUT_HID / 'FuxiHidButtons.o'
+    qsh_hid_obj = OUT_HID / 'QcomQshHidService.o'
+    spu_obj = OUT_HID / 'FuxiSpuClient.o'
     compile_from_record(cxx_rec, staged_nhi, nhi_obj, extra=hid_inc)
     compile_from_record(cxx_rec, pkg / 'FuxiHidButtons.cpp', btn_obj, extra=hid_inc)
+    compile_from_record(cxx_rec, qsh_dir / 'QcomQshHidService.cpp', qsh_hid_obj,
+                        extra=[*hid_inc, '-I', qsh_dir, '-I', pkg])
+    compile_from_record(cxx_rec, qsh_dir / 'FuxiSpuClient.cpp', spu_obj,
+                        extra=['-I', qsh_dir, '-I', pkg, '-Wno-error', '-w'])
 
     hid_bindings, hid_bind_objs = bind_hid_abi(
-        [(nhi_obj, '__ZTV14NativeHidInput')],
+        [(nhi_obj, '__ZTV14NativeHidInput'), (qsh_hid_obj, '__ZTV19QcomQshSensorDevice')],
         HID_ABI, '11IOHIDDevice',
         {'__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'},
         'hid', ios_sdk,
     )
     evt_bindings, evt_bind_objs = bind_hid_abi(
-        [(btn_obj, '__ZTV14FuxiHidButtons')],
+        [(btn_obj, '__ZTV14FuxiHidButtons'), (qsh_hid_obj, '__ZTV20QcomQshAlsHidService')],
         HID_EVT_ABI, '17IOHIDEventService',
         {'__ZN17IOHIDEventService10gMetaClassE', '__ZTV17IOHIDEventService'},
         'hid-event', ios_sdk,
@@ -735,8 +761,12 @@ def emit_hid_archive(cxx_rec, macos_sdk: Path, ios_sdk: Path, objcopy: Path) -> 
 
     nhi_late = OUT_HID / 'NativeHidInput.late.o'
     btn_late = OUT_HID / 'FuxiHidButtons.late.o'
+    qsh_hid_late = OUT_HID / 'QcomQshHidService.late.o'
+    spu_late = OUT_HID / 'FuxiSpuClient.late.o'
     strip_mod_init(objcopy, nhi_obj, nhi_late, 'NativeHidInput.cpp')
     strip_mod_init(objcopy, btn_obj, btn_late, 'FuxiHidButtons.cpp')
+    strip_mod_init(objcopy, qsh_hid_obj, qsh_hid_late, 'QcomQshHidService.cpp')
+    strip_mod_init(objcopy, spu_obj, spu_late, 'FuxiSpuClient.cpp')
 
     compile_from_record(cxx_rec, pkg / 'HidInputProbe.cpp', OUT_HID / 'HidInputProbe.o', extra=['-I', pkg])
     compile_from_record(cxx_rec, pkg / 'MeizuGoodixTouch.cpp', OUT_HID / 'MeizuGoodixTouch.o', extra=['-I', pkg])
@@ -745,7 +775,7 @@ def emit_hid_archive(cxx_rec, macos_sdk: Path, ios_sdk: Path, objcopy: Path) -> 
     archive = OUT_HID / 'libMeizu21Hid.a'
     archive.unlink(missing_ok=True)
     run(['xcrun', 'ar', 'rcs', archive,
-         nhi_late, *hid_bind_objs, btn_late, *evt_bind_objs,
+         nhi_late, *hid_bind_objs, btn_late, qsh_hid_late, spu_late, *evt_bind_objs,
          OUT_HID / 'HidInputProbe.o', OUT_HID / 'MeizuGoodixTouch.o', OUT_HID / 'MeizuButtonProbe.o'])
     print(f'Built {archive} ({len(hid_bindings)} IOHIDDevice + {len(evt_bindings)} IOHIDEventService bindings)')
 

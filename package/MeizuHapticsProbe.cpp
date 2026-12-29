@@ -164,10 +164,11 @@ void hapWorker(void *, wait_result_t) {
         native_haptics_stats[0] = 90u;
         return;
     }
-    const uint8_t *cfg = nullptr;
+    uint8_t *cfg = nullptr;
     size_t cfgLen = 0;
-    (void)meizu21_addon_get("firmware/haptics/haptic_config.bin", &cfg, &cfgLen);
+    (void)meizu21_addon_extract("firmware/haptics/haptic_config.bin", &cfg, &cfgLen);
     const int e = meizu_rt6010_init(&kRtIo, &gHap.rt, cfg, cfgLen);
+    if (cfg) meizu21_addon_free(cfg, cfgLen);
     native_haptics_stats[1] = gHap.rt.chip_id;
     native_haptics_stats[2] = gHap.rt.efuse;
     native_haptics_stats[3] = gHap.nacks;

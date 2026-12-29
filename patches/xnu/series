@@ -15,3 +15,4 @@ fuxi-vmm-present-proc-filter.patch
 fuxi-wifi-launchd-cache.patch
 fuxi-bluetooth-runtime.patch
 meizu21-ufs-gpu-addon.patch
+meizu21-psci-shutdown.patch

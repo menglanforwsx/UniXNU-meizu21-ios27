@@ -42,9 +42,14 @@ extern "C" void native_hid_input_probe(void);
 extern "C" void native_tb321fu_gpu_start(void);
 extern "C" IOService *native_adreno_published_service(void);
 extern "C" void sheng_adsp_probe(void);
+extern "C" void meizu_haptics_probe(void);
+extern "C" void meizu_battery_probe(void);
 extern "C" void sheng_audio_probe(void);
 extern "C" void sheng_wifi_probe(void);
 extern "C" void sheng_bluetooth_probe(void);
+extern "C" void meizu_power_probe(void);
+extern "C" void meizu_usb_probe(void);
+extern "C" void fuxi_sensors_display_power(int on) __attribute__((weak_import));
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" boolean_t disableConsoleOutput;
 extern "C" volatile uint32_t native_legacy_direct[14];
@@ -160,6 +165,7 @@ void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long or
             const bool on = (ordinal != 0);
             __atomic_store_n(&native_legacy_panel_off, on ? 0u : 1u, __ATOMIC_RELEASE);
             meizu_backlight_display_power(on);
+            if (fuxi_sensors_display_power) fuxi_sensors_display_power(on ? 1 : 0);
         }
     }
 }
@@ -452,9 +458,13 @@ void native_legacy_display_late_probe(void) {
                     native_touch_probe();
                     native_hid_input_probe();
                     sheng_adsp_probe();
+                    meizu_haptics_probe();
+                    meizu_battery_probe();
                     sheng_audio_probe();
                     sheng_wifi_probe();
                     sheng_bluetooth_probe();
+                    meizu_power_probe();
+                    meizu_usb_probe();
                     return;
                 }
             }

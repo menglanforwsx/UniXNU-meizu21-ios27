@@ -16,6 +16,8 @@ static IOLock *gDsiLock = nullptr;
 static Meizu21DsiCommand gCmd = {};
 static bool gReady = false;
 static bool gDisplayOn = true;
+static bool gPanelSleepEnabled = true;
+static bool gPanelSleeping = false;
 static uint32_t gSavedLevel = 1600u;
 static uint32_t gAppliedLevel = ~0u;
 
@@ -56,10 +58,24 @@ static bool sendLevelLocked(uint32_t level) {
     gCmd.pending = false;
     return false;
 }
+static bool sendDcsLocked(uint8_t cmd) {
+    if (!gReady || gCmd.failed) return false;
+    if (!gCmd.dcsShort(cmd, nowUs())) return false;
+    for (unsigned i = 0; i < 60u; ++i) {
+        int rc = gCmd.poll(nowUs());
+        if (rc > 0) return true;
+        if (rc < 0) return false;
+        IODelay(1000);
+    }
+    gCmd.failed = true;
+    gCmd.pending = false;
+    return false;
+}
 }  // namespace
 
 extern "C" {
 volatile uint32_t sheng_power_mode = 0;
+volatile uint32_t native_legacy_panel_off = 0;
 
 uint32_t sheng_power_read_mode(void) {
     return __atomic_load_n(&sheng_power_mode, __ATOMIC_ACQUIRE);
@@ -85,8 +101,12 @@ void meizu_backlight_probe(void) {
     if (!gDsiLock) return;
     gCmd = {};
     gCmd.io = {nullptr, dsiRead, dsiWrite};
+    unsigned ps = 1;
+    PE_parse_boot_argn("panel-sleep", &ps, sizeof(ps));
+    gPanelSleepEnabled = (ps != 0u);
     gReady = true;
-    IOLog("meizu21-backlight: DSI0 0x0ae94000 DCS 0x51 ready (0..%u)\n", HBL_MAX);
+    IOLog("meizu21-backlight: DSI0 0x0ae94000 DCS 0x51 ready (0..%u panel-sleep=%u)\n",
+          HBL_MAX, gPanelSleepEnabled ? 1u : 0u);
 }
 
 IOReturn sheng_backlight_set_level(int32_t level_q16) {
@@ -102,10 +122,23 @@ IOReturn sheng_backlight_set_level(int32_t level_q16) {
 }
 
 void meizu_backlight_display_power(bool on) {
+    __atomic_store_n(&native_legacy_panel_off, on ? 0u : 1u, __ATOMIC_RELEASE);
     if (!gReady || !gDsiLock) return;
     IOLockLock(gDsiLock);
     gDisplayOn = on;
-    (void)sendLevelLocked(on ? gSavedLevel : 0u);
+    if (on) {
+        if (gPanelSleeping) {
+            if (sendDcsLocked(0x11u)) { IOSleep(120); (void)sendDcsLocked(0x29u); }
+            gPanelSleeping = false;
+            gAppliedLevel = ~0u;
+        }
+        (void)sendLevelLocked(gSavedLevel);
+    } else {
+        (void)sendLevelLocked(0u);
+        if (gPanelSleepEnabled && !gPanelSleeping) {
+            if (sendDcsLocked(0x28u)) { IOSleep(20); if (sendDcsLocked(0x10u)) gPanelSleeping = true; }
+        }
+    }
     IOLockUnlock(gDsiLock);
 }
 }

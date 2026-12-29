@@ -38,6 +38,7 @@ include = [
   "Ath12kWifi",
   "QcaBluetooth",
   "NativeIOA2Audio",
+  "QcomDwc3",
 ]
 
 [kernel]
@@ -53,6 +54,7 @@ archives = [
   "device:scripts/build-meizu21-adreno750-27.py",
   "device:scripts/build-fuxi-adreno740-accelerator.py",
   "device:scripts/build-meizu21-peripherals-27.py",
+  "device:scripts/build-meizu21-usb-27.py",
   "device:scripts/build-meizu21-display-hid-27.py",
   "build-fileset-release-reference.py --tree . --lto",
 ]
@@ -70,6 +72,7 @@ AdrenoPM4 = "device:scripts/build-meizu21-adreno750-27.py"
 Ath12kWifi = "device:scripts/build-meizu21-peripherals-27.py"
 QcaBluetooth = "device:scripts/build-meizu21-peripherals-27.py"
 NativeIOA2Audio = "device:scripts/build-meizu21-peripherals-27.py"
+QcomDwc3 = "device:scripts/build-meizu21-usb-27.py"
 
 [device_tree]
 source = "device:dts/meizu21.dts"

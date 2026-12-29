@@ -67,6 +67,9 @@ roots = [
   "com.apple.security.sandbox",
   "com.apple.iokit.IOHIDFamily",
   "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOUSBDeviceFamily",
+  "com.apple.driver.AppleUSBXDCI",
+  "com.apple.driver.AppleUSBDeviceMux",
 ]
 
 [adt.root.string]
@@ -98,6 +101,18 @@ artwork-device-idiom = "phone"
 
 [adt.product.bytes]
 product-id = "17af4e7fd5db10aeff272d7e6f43e9e8cb96c1ad"
+
+[adt.product.audio.u32]
+"acoustic-id" = 8023
+
+[adt.product.audio.bytes]
+"actuator-cpms-bgd_inst" = "d6060000b01d0000"
+"actuator-cpms-bgd_100ms" = "f4010000ef0e0000"
+
+[adt.product.haptics.u32]
+"closed-loop" = 1
+"supports-3rd-party-haptics" = 1
+"power-control-features" = 2
 
 [payload.adt]
 chip_id = "8150"

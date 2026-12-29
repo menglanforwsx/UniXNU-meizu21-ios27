@@ -82,6 +82,10 @@ struct Meizu21DsiCommand {
         const uint32_t words[]={0xc0390003u,0xff000051u|((level&255)<<16)|((level>>8)<<8)};
         return begin(words,2,now);
     }
+    bool dcsShort(uint8_t cmd,uint64_t now) {
+        const uint32_t word=0x80050000u|(uint32_t)cmd;
+        return begin(&word,1,now);
+    }
     bool readBrightness(uint64_t now) {
         const uint32_t word=0xa0060052u;
         return begin(&word,1,now,true);

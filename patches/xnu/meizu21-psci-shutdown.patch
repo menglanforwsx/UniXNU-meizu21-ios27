@@ -1,0 +1,40 @@
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -880,6 +880,20 @@
+ 	thread_call_param_t p1)
+ {
+ #if !defined(__x86_64__)
++	extern void boot_reset_psci_poweroff(void) __attribute__((weak_import));
++	extern void boot_reset_psci_emergency(void) __attribute__((weak_import));
++	int meizuReq = (int)(long)p0;
++	if (meizuReq == kPEHaltCPU || meizuReq == kPEUPSDelayHaltCPU) {
++		IOLog("meizu21-power: shutdown notification timed out; invoking PSCI SYSTEM_OFF\n");
++		if (boot_reset_psci_poweroff) {
++			boot_reset_psci_poweroff();
++		}
++	} else if (meizuReq == kPERestartCPU) {
++		IOLog("meizu21-power: restart notification timed out; invoking PSCI SYSTEM_RESET\n");
++		if (boot_reset_psci_emergency) {
++			boot_reset_psci_emergency();
++		}
++	}
+ 	/* 30 seconds has elapsed - panic */
+ 	panic("Halt/Restart Timed Out");
+ 
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -6145,8 +6145,13 @@
+ 		gPMQuiesced = false;
+ 		if (quiescePowerTree(this, &quiescePowerTreeCallback, &gPMQuiesced) ==
+ 		    kIOReturnSuccess) {
++			AbsoluteTime meizuDeadline;
++			clock_interval_to_deadline(5, kSecondScale, &meizuDeadline);
+ 			while (!gPMQuiesced) {
+-				IOLockSleep(gPMHaltLock, &gPMQuiesced, THREAD_UNINT);
++				if (IOLockSleepDeadline(gPMHaltLock, &gPMQuiesced, meizuDeadline, THREAD_UNINT) == THREAD_TIMED_OUT) {
++					IOLog("meizu21-power: PM quiesce timed out at 5s; continuing terminal shutdown\n");
++					break;
++				}
+ 			}
+ 		}
+ 		IOLockUnlock(gPMHaltLock);
