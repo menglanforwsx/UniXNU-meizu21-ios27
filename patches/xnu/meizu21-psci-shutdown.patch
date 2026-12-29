@@ -1,23 +1,29 @@
 --- a/iokit/Kernel/IOPlatformExpert.cpp
 +++ b/iokit/Kernel/IOPlatformExpert.cpp
-@@ -880,6 +880,20 @@
+@@ -880,6 +880,26 @@
  	thread_call_param_t p1)
  {
  #if !defined(__x86_64__)
-+	extern void boot_reset_psci_poweroff(void) __attribute__((weak_import));
-+	extern void boot_reset_psci_emergency(void) __attribute__((weak_import));
++#if defined(__arm64__)
 +	int meizuReq = (int)(long)p0;
-+	if (meizuReq == kPEHaltCPU || meizuReq == kPEUPSDelayHaltCPU) {
-+		IOLog("meizu21-power: shutdown notification timed out; invoking PSCI SYSTEM_OFF\n");
-+		if (boot_reset_psci_poweroff) {
-+			boot_reset_psci_poweroff();
-+		}
-+	} else if (meizuReq == kPERestartCPU) {
-+		IOLog("meizu21-power: restart notification timed out; invoking PSCI SYSTEM_RESET\n");
-+		if (boot_reset_psci_emergency) {
-+			boot_reset_psci_emergency();
++	if (meizuReq == kPEHaltCPU || meizuReq == kPEUPSDelayHaltCPU || meizuReq == kPERestartCPU) {
++		const uint64_t fid = (meizuReq == kPERestartCPU) ? 0x84000009ull : 0x84000008ull;
++		IOLog("meizu21-power: %s timed out; invoking PSCI %#llx\n",
++		      (meizuReq == kPERestartCPU) ? "restart" : "shutdown", fid);
++		register uint64_t x0 __asm__("x0") = fid;
++		register uint64_t x1 __asm__("x1") = 0;
++		register uint64_t x2 __asm__("x2") = 0;
++		register uint64_t x3 __asm__("x3") = 0;
++		__asm__ volatile("smc #0"
++		                 : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
++		                 :
++		                 : "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
++		                   "x12", "x13", "x14", "x15", "x16", "x17");
++		for (;;) {
++			__asm__ volatile("wfi");
 +		}
 +	}
++#endif
  	/* 30 seconds has elapsed - panic */
  	panic("Halt/Restart Timed Out");
  
