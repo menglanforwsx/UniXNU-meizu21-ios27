@@ -94,7 +94,7 @@ jobs:
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
             export PATH="$HOME/.local/bin:$PATH"
             python3 --version
-            ipsw --version
+            ipsw version
             which ipsw hdiutil aea codesign plutil
           else
             brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw cmake ninja meson bison pkgconf rustup openssl@3 zstd unifdef glslang
