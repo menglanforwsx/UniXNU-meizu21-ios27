@@ -15,8 +15,8 @@ on:
       runner:
         description: "GitHub-hosted macOS runner label"
         type: choice
-        options: ["macos-26", "macos-latest"]
-        default: "macos-26"
+        options: ["macos-latest", "macos-26"]
+        default: "macos-latest"
       data_gib:
         description: "Logical APFS Data volume size in GiB (430 fits safely in 512 GB userdata)"
         type: string
@@ -68,7 +68,11 @@ jobs:
       - name: install macOS tools (python3.13, llvm, dtc, mtools)
         run: |
           brew install python@3.13 llvm dtc mtools
-          echo "$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix python@3.13)/bin:$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
+          PY_BIN="$(brew --prefix python@3.13)/bin"
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          printf '%s\n%s\n%s\n' "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
+          export PATH="$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
           python3 --version
           which llvm-objcopy hdiutil aea
 
@@ -79,10 +83,10 @@ jobs:
           ./unixnu fetch -D ../device
           SHENG_UFS=$(ls -d out/feeds/ShengUfs* | head -n 1)
           echo "Patching $SHENG_UFS for SM8650 UEFI low-bank SMMU retarget"
-          git -C "$SHENG_UFS" apply --check ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
-          git -C "$SHENG_UFS" apply ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
-          if git -C kits/XnuPrelink apply --check ../../device/patches/host/xnu-prelink-cpusubtype.patch; then
-            git -C kits/XnuPrelink apply ../../device/patches/host/xnu-prelink-cpusubtype.patch
+          git -C "$SHENG_UFS" apply --check "$GITHUB_WORKSPACE/device/patches/sheng-ufs/sm8650-smmu-retarget.patch"
+          git -C "$SHENG_UFS" apply "$GITHUB_WORKSPACE/device/patches/sheng-ufs/sm8650-smmu-retarget.patch"
+          if git -C kits/XnuPrelink apply --check "$GITHUB_WORKSPACE/device/patches/host/xnu-prelink-cpusubtype.patch"; then
+            git -C kits/XnuPrelink apply "$GITHUB_WORKSPACE/device/patches/host/xnu-prelink-cpusubtype.patch"
           fi
           ./unixnu ipsw fetch -D ../device
 
