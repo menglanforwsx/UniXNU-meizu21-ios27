@@ -176,10 +176,10 @@ def main() -> None:
     compile_from_record(cxx_rec, pkg / 'WifiAwdl.cpp', OUT / 'WifiAwdl.o', extra=wifi_inc)
     compile_from_record(c_rec, pkg / 'MhiBoot.c', OUT / 'MhiBoot.o', extra=wifi_inc)
     compile_from_record(c_rec, pkg / 'FuxiWifiGlue.c', OUT / 'FuxiWifiGlue.o', extra=wifi_inc)
-    compile_from_record(bsd_rec, pkg / 'WifiFirmware.c', OUT / 'WifiFirmware.o', extra=wifi_inc)
+    # WifiFirmware.c is already compiled into libShengSourceStorage.a by build-sheng-source-storage.py.
     objects += [
         OUT / 'WifiProbe.o', OUT / 'WifiNet.late.o', OUT / 'WifiAwdl.o',
-        OUT / 'MhiBoot.o', OUT / 'FuxiWifiGlue.o', OUT / 'WifiFirmware.o',
+        OUT / 'MhiBoot.o', OUT / 'FuxiWifiGlue.o',
     ]
     ath_lines = run([sys.executable, str(DEVICE / 'scripts/build-ath12k-wifi.py'),
                      str(wifi_dir), str(OUT / 'ath12k-wifi')], text=True).splitlines()
@@ -199,9 +199,9 @@ def main() -> None:
         obj = qbt_out / (src.stem + '.o')
         compile_from_record(bsd_rec, src, obj, extra=qbt_inc)
         objects.append(obj)
+    # BluetoothFirmware.c is already compiled into libShengSourceStorage.a by build-sheng-source-storage.py.
     compile_from_record(cxx_rec, pkg / 'BluetoothProbe.cpp', OUT / 'BluetoothProbe.o', extra=qbt_inc)
-    compile_from_record(bsd_rec, pkg / 'BluetoothFirmware.c', OUT / 'BluetoothFirmware.o', extra=qbt_inc)
-    objects += [OUT / 'BluetoothProbe.o', OUT / 'BluetoothFirmware.o']
+    objects += [OUT / 'BluetoothProbe.o']
 
     # 6. Stage 3C: Battery (PMIC GLINK battmgr), ICS RT6010 Haptics, TSENS Thermal + 4-domain EPSS DVFS
     compile_from_record(c_rec, pkg / 'MeizuBattmgr.c', OUT / 'MeizuBattmgr.o', extra=adsp_inc)
