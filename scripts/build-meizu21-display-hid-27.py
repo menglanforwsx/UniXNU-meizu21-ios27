@@ -515,7 +515,6 @@ IOReturn qcom_dsi_backlight_set_nits(int32_t) {{ return kIOReturnUnsupported; }}
 int sheng_dpu_vblank_register(void (*)(void *),void *) {{ return -1; }}
 void sheng_dpu_vblank_arm(bool) {{}}
 uint64_t sheng_dpu_vblank_last_abs(void) {{ return 0; }}
-volatile uint32_t sheng_system_sleeping = 0;
 }}
 ''')
     compile_from_record(cxx_rec, support, OUT_DISP / 'LegacyDisplaySupport27.o')
