@@ -50,7 +50,10 @@ if plan['operational_overrides'] or plan['instance_bytes'] != 136 or plan['virtu
     sys.exit('The audited V57AP IOAcceleratorES base is not the expected 136-byte, 168-entry class without operational overrides')
 
 record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
+uni_root = (ROOT / 'components.toml').resolve().parent if (ROOT / 'components.toml').exists() else ROOT
 source = ROOT / 'drivers/Adreno740/NativeAdrenoAccelerator.cpp'
+if not source.is_file():
+    source = uni_root / 'drivers/Adreno740/NativeAdrenoAccelerator.cpp'
 obj = OUT / 'NativeAdrenoAccelerator.o'
 
 # NativeAdrenoAccelerator.cpp includes "../AdrenoMetal/OriginalAcceleratorABI.h".
@@ -160,7 +163,7 @@ run(['xcrun', 'ar', 'rcs', native, late, *binding_objects])
 
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={
-        str(source.relative_to(ROOT)): sha(source),
+        'drivers/Adreno740/NativeAdrenoAccelerator.cpp': sha(source),
     },
     archive_sha256=sha(archive),
     original_abi_sha256=sha(plan_path),

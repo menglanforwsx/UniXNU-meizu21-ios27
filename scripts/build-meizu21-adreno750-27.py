@@ -171,9 +171,16 @@ def main() -> None:
     out = ROOT / 'build/adreno740'
     out.mkdir(parents=True, exist_ok=True)
 
+    uni_root = (ROOT / 'components.toml').resolve().parent if (ROOT / 'components.toml').exists() else ROOT
     driver = ROOT / 'drivers/Adreno740'
+    if not driver.is_dir():
+        driver = uni_root / 'drivers/Adreno740'
     smmu_dir = ROOT / 'kits/ArmSmmu4K'
+    if not smmu_dir.is_dir():
+        smmu_dir = uni_root / 'kits/ArmSmmu4K'
     pm4_dir = ROOT / 'kits/AdrenoPM4'
+    if not pm4_dir.is_dir():
+        pm4_dir = uni_root / 'kits/AdrenoPM4'
     pkg = DEVICE / 'package'
 
     staged = out / 'meizu21-src'

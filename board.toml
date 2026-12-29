@@ -33,9 +33,8 @@ include = [
   "GopFramebuffer",
   "AppleKeyStoreState",
   "ShengHidInput",
-  "Adreno740",
-  "AdrenoMetal",
-  "NativeMetal",
+  "ArmSmmu4K",
+  "AdrenoPM4",
   "Ath12kWifi",
   "QcaBluetooth",
   "NativeIOA2Audio",
@@ -66,8 +65,8 @@ RamBlock = "build-sheng-source-storage.py --tree ."
 GopFramebuffer = "device:scripts/build-meizu21-display-hid-27.py"
 SoftwareAES = "device:scripts/build-meizu21-display-hid-27.py"
 ShengHidInput = "device:scripts/build-meizu21-display-hid-27.py"
-Adreno740 = "device:scripts/build-meizu21-adreno750-27.py"
-AdrenoMetal = "device:scripts/build-fuxi-adreno740-accelerator.py"
+ArmSmmu4K = "device:scripts/build-meizu21-adreno750-27.py"
+AdrenoPM4 = "device:scripts/build-meizu21-adreno750-27.py"
 Ath12kWifi = "device:scripts/build-meizu21-peripherals-27.py"
 QcaBluetooth = "device:scripts/build-meizu21-peripherals-27.py"
 NativeIOA2Audio = "device:scripts/build-meizu21-peripherals-27.py"
