@@ -65,16 +65,16 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
-      - name: install macOS tools (python3.13, llvm, dtc, mtools)
+      - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw)
         run: |
-          brew install python@3.13 llvm dtc mtools
+          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw
           PY_LIBEXEC="$(brew --prefix python@3.13)/libexec/bin"
           PY_BIN="$(brew --prefix python@3.13)/bin"
           LLVM_BIN="$(brew --prefix llvm)/bin"
           printf '%s\n%s\n%s\n' "$PY_LIBEXEC" "$PY_BIN" "$LLVM_BIN" >> "$GITHUB_PATH"
           export PATH="$PY_LIBEXEC:$PY_BIN:$LLVM_BIN:$PATH"
           python3 --version
-          which llvm-objcopy hdiutil aea
+          which llvm-objcopy ipsw hdiutil aea
 
       - name: fetch feeds and apply SM8650 ShengUfs SMMU + XnuPrelink patches
         working-directory: UniXNU
