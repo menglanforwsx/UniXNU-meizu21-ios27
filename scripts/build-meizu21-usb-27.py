@@ -284,19 +284,15 @@ def stage_qcom_dwc3(src_dir, dst_dir):
     )
     cpp_src = replace_once(
         cpp_src,
-        'bool superSpeedInit(bool hostMode = false) {\n'
+        'bool superSpeedInit() {\n'
         '    Region tlmm = {};\n'
         '    if (!mapRegion(tlmm, 0xf100000, 0x10000)) return false;\n'
         '    const bool reverse = tlmm.va[(11 * 0x1000 + 4) / 4] & 1u;                   // orientation-gpios, tlmm 11, active high\n'
         '    native_usb_stats[34] = reverse;\n'
         '    tlmm.map->release();\n'
-        '    if (gPhyMuxLock) IOLockLock(gPhyMuxLock);\n'
-        '    const bool ok = gDpModeActive ? false : (retimerInit(reverse, hostMode) && qmpInit(reverse));\n'
-        '    if (gPhyMuxLock) IOLockUnlock(gPhyMuxLock);\n'
-        '    return ok;\n'
+        '    return retimerInit(reverse) && qmpInit(reverse);\n'
         '}',
-        'bool superSpeedInit(bool hostMode = false) {\n'
-        '    (void)hostMode;\n'
+        'bool superSpeedInit() {\n'
         '    // Meizu 21 stock DTB disables ssphy@88e8000 (maximum-speed = "high-speed", no PS5169 retimer).\n'
         '    return false;\n'
         '}',
@@ -304,25 +300,17 @@ def stage_qcom_dwc3(src_dir, dst_dir):
     )
     cpp_src = replace_once(
         cpp_src,
-        'void followOrientation(bool hostMode) {\n'
+        'void followOrientation() {\n'
         '    Region tlmm = {};\n'
         '    if (!mapRegion(tlmm, 0xf100000, 0x10000)) return;\n'
         '    const uint32_t reverse = tlmm.va[(11 * 0x1000 + 4) / 4] & 1u;\n'
         '    tlmm.map->release();\n'
-        '    if (gUsbSsDisabled || __atomic_load_n(&gDpModeActive, __ATOMIC_ACQUIRE)) return;\n'
         '    if (gSuperSpeed && reverse != native_usb_stats[34]) {\n'
-        '        gSuperSpeed = superSpeedInit(hostMode);\n'
+        '        gSuperSpeed = superSpeedInit();\n'
         '        if (!gSuperSpeed) selectUtmiClock();\n'
-        '    } else if (gSuperSpeed && gRetimerReady) {\n'
-        '        if (gPhyMuxLock) IOLockLock(gPhyMuxLock);\n'
-        '        if (!__atomic_load_n(&gDpModeActive, __ATOMIC_ACQUIRE) && (!gRetimerPowered || gRetimerMode == 0u)) {\n'
-        '            (void)retimerInit(reverse != 0u, hostMode);\n'
-        '        }\n'
-        '        if (gPhyMuxLock) IOLockUnlock(gPhyMuxLock);\n'
         '    }\n'
         '}',
-        'void followOrientation(bool hostMode) {\n'
-        '    (void)hostMode;\n'
+        'void followOrientation() {\n'
         '    // Meizu 21 is USB 2.0 High-Speed; no orientation GPIO or retimer lane switch.\n'
         '}',
         'meizu21 disable followOrientation',
@@ -372,23 +360,17 @@ def stage_qcom_dwc3(src_dir, dst_dir):
         cpp_src,
         '    } else if (role == kRoleHost && gHostNub) {\n'
         '        // A removed PCI controller\'s path: the family stops its devices and the controller.\n'
-        '        __atomic_store_n(&gHostRoleActive, false, __ATOMIC_RELEASE);\n'
         '        gHostNub->terminate(kIOServiceSynchronous);\n'
-        '        gHostNub->PMstop();\n'
         '        gHostNub->release();\n'
         '        gHostNub = nullptr; gHost = nullptr;\n'
-        '        gHostPortsSeen = 0; gHostHubsSeen = 0; gHostDevsSeen = 0;\n'
         '        QcomDwc3Nub::route(nullptr);\n'
         '    }',
         '#if !defined(FUXI_USB_DEVICE_ONLY)\n'
         '    } else if (role == kRoleHost && gHostNub) {\n'
         '        // A removed PCI controller\'s path: the family stops its devices and the controller.\n'
-        '        __atomic_store_n(&gHostRoleActive, false, __ATOMIC_RELEASE);\n'
         '        gHostNub->terminate(kIOServiceSynchronous);\n'
-        '        gHostNub->PMstop();\n'
         '        gHostNub->release();\n'
         '        gHostNub = nullptr; gHost = nullptr;\n'
-        '        gHostPortsSeen = 0; gHostHubsSeen = 0; gHostDevsSeen = 0;\n'
         '        QcomDwc3Nub::route(nullptr);\n'
         '    }\n'
         '#else\n'
@@ -398,17 +380,17 @@ def stage_qcom_dwc3(src_dir, dst_dir):
     )
     cpp_src = replace_once(
         cpp_src,
-        'static void ensureHostTreePower(QcomDwc3Xhci *host) {',
-        '#if !defined(FUXI_USB_DEVICE_ONLY)\nstatic void ensureHostTreePower(QcomDwc3Xhci *host) {',
-        'guard ensureHostTreePower + enterHost start',
+        'void enterHost() {',
+        '#if !defined(FUXI_USB_DEVICE_ONLY)\nvoid enterHost() {',
+        'guard enterHost start',
     )
     cpp_src = replace_once(
         cpp_src,
         '    if (done) gHostNub = nub;\n'
-        '    else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->PMstop(); nub->release();}\n'
+        '    else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->release();}\n'
         '}',
         '    if (done) gHostNub = nub;\n'
-        '    else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->PMstop(); nub->release();}\n'
+        '    else if (nub) {QcomDwc3Nub::route(nullptr); nub->terminate(kIOServiceSynchronous); nub->release();}\n'
         '}\n#else\nvoid enterHost() {}\n#endif',
         'guard enterHost end',
     )
