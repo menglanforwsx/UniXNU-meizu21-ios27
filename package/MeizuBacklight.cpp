@@ -75,7 +75,7 @@ static bool sendDcsLocked(uint8_t cmd) {
 
 extern "C" {
 volatile uint32_t sheng_power_mode = 0;
-volatile uint32_t native_legacy_panel_off = 0;
+extern volatile uint32_t native_legacy_panel_off;
 
 uint32_t sheng_power_read_mode(void) {
     return __atomic_load_n(&sheng_power_mode, __ATOMIC_ACQUIRE);

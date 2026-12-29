@@ -131,8 +131,11 @@ def locate_os_dmg(unixnu: Path, os_profile: str) -> tuple[Path, list[Path]]:
     ctx = Context(cli)
     source = Ipsw(ctx)
     os_dmg = Path(source.disk_image('OS')).resolve()
-    trust_names = ('StaticTrustCache', 'Cryptex1,SystemTrustCache', 'Cryptex1,AppTrustCache')
-    trusts = [Path(source.extract(name)).resolve() for name in trust_names]
+    trusts = [Path(source.extract(name)).resolve() for name in ('StaticTrustCache', 'Cryptex1,SystemTrustCache')]
+    try:
+        trusts.append(Path(source.extract('Cryptex1,AppTrustCache')).resolve())
+    except Exception:
+        pass
     return os_dmg, trusts
 
 
