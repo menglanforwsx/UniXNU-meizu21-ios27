@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Build scope: kernel-only (fast kernel rebuild), kernel-and-userspace, seed-and-kernel, or seed-only"
+        description: "Build scope: userspace-only, kernel-only, kernel-and-userspace, seed-and-kernel, or seed-only"
         type: choice
-        options: ["kernel-only", "kernel-and-userspace", "seed-and-kernel", "seed-only"]
+        options: ["userspace-only", "kernel-only", "kernel-and-userspace", "seed-and-kernel", "seed-only"]
         default: "kernel-and-userspace"
       runner:
         description: "GitHub-hosted macOS runner label"
@@ -126,7 +126,7 @@ jobs:
           grep CONFIG_XNU_OWNER_DATA_VOLUME_UUID configs/meizu21_defconfig
 
       - name: build Apple-clang 0-stub LTO kernel (Stage 3B full peripherals)
-        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only'
+        if: (inputs.mode || 'kernel-and-userspace') != 'seed-only' && (inputs.mode || 'kernel-and-userspace') != 'userspace-only'
         working-directory: UniXNU
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -138,7 +138,7 @@ jobs:
           cp -f "$GITHUB_WORKSPACE/$WORK_DIR/tree/build/sheng-source-storage/root-policies.bin" "$GITHUB_WORKSPACE/artifacts/root-policies.bin"
 
       - name: build Stage 3B cloud userspace addon (NativeAdrenoMetal + Wi-Fi/BT + owner trustcache)
-        if: (inputs.mode || 'kernel-and-userspace') == 'kernel-and-userspace' || (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel'
+        if: (inputs.mode || 'kernel-and-userspace') == 'kernel-and-userspace' || (inputs.mode || 'kernel-and-userspace') == 'seed-and-kernel' || (inputs.mode || 'kernel-and-userspace') == 'userspace-only'
         working-directory: device
         env:
           GITHUB_TOKEN: ${{ github.token }}

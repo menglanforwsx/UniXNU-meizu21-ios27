@@ -58,6 +58,23 @@ def os_mount(dmg: Path, work: Path):
         subprocess.run(['hdiutil', 'detach', device], check=False)
 
 
+def ensure_pagesize_signed(path: Path, pagesize: int) -> None:
+    detail = subprocess.run(
+        ['codesign', '--display', '--verbose=4', str(path)],
+        check=True, capture_output=True, text=True,
+    ).stderr
+    if not re.search(rf'^Page size={pagesize}$', detail, re.M):
+        run('codesign', '--force', '--sign', '-', '--pagesize', str(pagesize),
+            '--preserve-metadata=identifier,entitlements,flags', path)
+        detail = subprocess.run(
+            ['codesign', '--display', '--verbose=4', str(path)],
+            check=True, capture_output=True, text=True,
+        ).stderr
+    run('codesign', '--verify', '--strict', path)
+    if not re.search(rf'^Page size={pagesize}$', detail, re.M):
+        raise SystemExit(f'{path} is not signed with {pagesize}-byte pages')
+
+
 def bundle_cdhash(path: Path, detached: Path | None = None) -> str:
     opts = ['--detached', str(detached)] if detached else []
     run('codesign', '--verify', '--strict', *opts, path)
@@ -213,11 +230,21 @@ def main() -> None:
 
         # 3. Bluetooth userspace (BlueTool + patched bluetoothd + QcaBTType0.dylib) + merged launchd.plist
         bt_stage = work / 'bt-userland'
+        qbt_script = qbt_dir / 'tools/build-userland.py'
         with os_mount(os_dmg, work) as mount:
-            run(sys.executable, qbt_dir / 'tools/build-userland.py', bt_stage,
+            cmd = [
+                sys.executable, qbt_script, bt_stage,
                 '--bluetoothd', mount / 'usr/sbin/bluetoothd', '--os', 'ios27',
-                '--pagesize', str(args.pagesize))
+            ]
+            if '--pagesize' in qbt_script.read_text():
+                cmd += ['--pagesize', str(args.pagesize)]
+            run(*cmd, env=dict(os.environ, UNIXNU_PAGE_SIZE=str(args.pagesize)))
             bt_report = json.loads((bt_stage / 'report.json').read_text())
+            for rel in ('bin/BlueTool', 'bin/bluetoothd', 'lib/QcaBTType0.dylib'):
+                p = bt_stage / rel
+                ensure_pagesize_signed(p, args.pagesize)
+                if rel in bt_report.get('files', {}):
+                    bt_report['files'][rel]['sha256'] = hashlib.sha256(p.read_bytes()).hexdigest()
             marker = {
                 'native_input_sha256': bt_report['native_input_sha256'],
                 'files': {k: v['sha256'] for k, v in bt_report['files'].items()},
