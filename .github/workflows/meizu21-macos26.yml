@@ -65,22 +65,25 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
-      - name: install macOS tools (python3.13, llvm, dtc, mtools, ipsw)
+      - name: install macOS tools (python3.13, llvm, dtc, mtools)
         run: |
-          brew install python@3.13 llvm dtc mtools blacktop/tap/ipsw
+          brew install python@3.13 llvm dtc mtools
           echo "$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix python@3.13)/bin:$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
           python3 --version
-          which llvm-objcopy ipsw hdiutil aea
+          which llvm-objcopy hdiutil aea
 
-      - name: fetch feeds and apply SM8650 ShengUfs SMMU patch
+      - name: fetch feeds and apply SM8650 ShengUfs SMMU + XnuPrelink patches
         working-directory: UniXNU
         run: |
           ./unixnu defconfig -D ../device meizu21_defconfig
           ./unixnu fetch -D ../device
-          SHENG_UFS=$(ls -d out/feeds/ShengUfs-* | head -n 1)
+          SHENG_UFS=$(ls -d out/feeds/ShengUfs* | head -n 1)
           echo "Patching $SHENG_UFS for SM8650 UEFI low-bank SMMU retarget"
           git -C "$SHENG_UFS" apply --check ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
           git -C "$SHENG_UFS" apply ../device/patches/sheng-ufs/sm8650-smmu-retarget.patch
+          if git -C kits/XnuPrelink apply --check ../../device/patches/host/xnu-prelink-cpusubtype.patch; then
+            git -C kits/XnuPrelink apply ../../device/patches/host/xnu-prelink-cpusubtype.patch
+          fi
           ./unixnu ipsw fetch -D ../device
 
       - name: generate APFS Data seed (DBRDISK1) and pin UUID
