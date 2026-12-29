@@ -443,6 +443,7 @@ extern "C" uint64_t native_legacy_surface_width(OSObject *),native_legacy_surfac
 extern "C" uint64_t native_legacy_surface_stride(OSObject *);
 extern "C" uint32_t native_legacy_surface_format(OSObject *),native_legacy_surface_planes(OSObject *);
 extern "C" void meizu_backlight_display_power(bool on);
+extern "C" IOReturn sheng_backlight_set_level(int32_t level_q16);
 extern "C" OSObject *native_legacy_surface_copy_value(OSObject *, const char *, uint32_t *) {{return nullptr;}}
 extern "C" OSObject *native_legacy_default_surface_create(OSObject *root,uint32_t width,uint32_t height) {{
     if(!root || !width || !height || width>16384 || height>16384)return nullptr;
@@ -506,12 +507,15 @@ int native_gpu_trace_enabled(void) {{ return 0; }}
 void native_gpu_trace_record(uint32_t,uint32_t,const uint64_t *,uint32_t) {{}}
 bool native_dpu_ubwc_ready(void) {{ return false; }}
 void native_dpu_set_scanout_slot(unsigned,uint64_t) {{}}
+bool native_dpu_retain_ubwc_companion(uint64_t,IOMemoryDescriptor **,uint32_t *,uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
+bool native_dpu_query_ubwc_surface(uint64_t,uint32_t *,uint32_t *,uint32_t *,uint32_t *) {{ return false; }}
+bool native_dpu_ubwc_companion_matches(uint64_t,const IOMemoryDescriptor *,bool) {{ return false; }}
+IOReturn qcom_dsi_backlight_set_level(int32_t level_q16) {{ return sheng_backlight_set_level(level_q16); }}
+IOReturn qcom_dsi_backlight_set_nits(int32_t) {{ return kIOReturnUnsupported; }}
 int sheng_dpu_vblank_register(void (*)(void *),void *) {{ return -1; }}
 void sheng_dpu_vblank_arm(bool) {{}}
 uint64_t sheng_dpu_vblank_last_abs(void) {{ return 0; }}
 volatile uint32_t sheng_system_sleeping = 0;
-volatile uint32_t native_ufs_dpu_state = 0;
-uint32_t native_ufs_dpu_map(unsigned,const uint64_t *,unsigned) {{ return 0; }}
 }}
 ''')
     compile_from_record(cxx_rec, support, OUT_DISP / 'LegacyDisplaySupport27.o')
@@ -580,6 +584,33 @@ uint32_t native_ufs_dpu_map(unsigned,const uint64_t *,unsigned) {{ return 0; }}
          OUT_DISP / 'MeizuBacklight.o', gop_late,
          OUT_DISP / 'KeyStoreProbe.o', keyevents_late,
          aes_late, aes_out / 'aes-bindings.o', aes_out / 'aes-addresses.o', aes_out / 'SoftwareAesProbe.o'])
+    disp_sources = [
+        ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
+        ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp',
+        ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
+        ROOT / 'drivers/SoftwareAES/NativeAES.cpp',
+        pkg / 'LegacyDisplayProbe.cpp',
+        pkg / 'MeizuBacklight.cpp',
+        pkg / 'MeizuBacklightProtocol.h',
+        pkg / 'KeyStoreProbe.cpp',
+        pkg / 'AksDiagExport.h',
+        pkg / 'SoftwareAesProbe.cpp',
+        ABI_DIR / 'legacy-display-24A446-v57ap.json',
+        ABI_DIR / 'software-aes-24A446-v57ap.json',
+        Path(__file__).resolve(),
+    ]
+    def _rel(p: Path) -> str:
+        try:
+            return str(p.relative_to(ROOT))
+        except ValueError:
+            return str(p)
+    (OUT_DISP / 'build-report.json').write_text(json.dumps({
+        'page_size': PAGE_SIZE,
+        'archive_sha256': sha(archive),
+        'compiled_object_sha256': sha(obj),
+        'kernelcache_sha256': LD_ABI['kernelcache_sha256'],
+        'source_sha256': {_rel(p): sha(p) for p in disp_sources if p.is_file()},
+    }, indent=2) + '\n')
     print(f'Built {archive} ({len(owned)} owned display slots, {len(aes_used)} AES bindings)')
 
 
