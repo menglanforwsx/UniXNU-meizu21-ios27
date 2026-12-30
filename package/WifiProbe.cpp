@@ -95,9 +95,9 @@ extern "C" void sheng_wifi_awdl_start(const uint8_t mac[6]) __attribute__((weak_
 namespace {
 constexpr uint64_t kGcc = 0x100000, kTlmm = 0xf100000, kParf = 0x1c00000, kDbi = 0x60000000, kPhy = 0x1c06000, kTcsrClkref = 0x1ff1000;
 constexpr uint64_t kAtu = 0x60001000, kConfig = 0x60100000;
-constexpr uint32_t kVote8 = 0x52008, kVote0 = 0x52000, kGdsc = 0x6b004, kPhyGdsc = 0x6c000, kCollapse = 0x52020;
-// slv_axi, mstr_axi, cfg_ahb, aux, pipe, slv_q2a, cnoc_sf, aggre_noc, ddrss_sf, phy_rchng
-constexpr uint32_t kBranches[] = {0x6b020, 0x6b02c, 0x6b038, 0x6b03c, 0x6b048, 0x6b01c, 0x10030, 0x1003c, 0x1004c, 0x6b054};
+constexpr uint32_t kVote8 = 0x52008, kVote0 = 0x52000, kGdsc = 0x6b004, kPhyGdsc = 0x6c000, kCollapse = 0x5214c;
+// SM8650 gcc-sm8650.c: slv_axi, mstr_axi, cfg_ahb, aux, pipe, slv_q2a, cnoc_sf, aggre_noc, ddrss_sf, phy_rchng
+constexpr uint32_t kBranches[] = {0x6b020, 0x6b02c, 0x6b038, 0x6b03c, 0x6b048, 0x6b01c, 0x10058, 0x10064, 0x10074, 0x6b054};
 constexpr uint32_t kNeeded = 0xf;   // slv_axi, mstr_axi, cfg_ahb, aux
 constexpr unsigned kGpios[] = {16, 18, 94};
 constexpr uint32_t kParfLtssm = 0x1b0, kParfPhyCtrl = 0x40, kLinkControl = 0x80;
@@ -340,7 +340,7 @@ int powerRails(bool shared, bool pcie, bool on = true) {
         for (unsigned i = 0; i < m; ++i) r[(kRscTcs + writes[i].offset) / 4] = writes[i].value;
     };
     QcomRpmhResource bcm;
-    if (!qcom_cmd_db_find(db, kCmdDbSize, "SN7", &bcm)) {
+    if (!qcom_cmd_db_find(db, kCmdDbSize, "SN4", &bcm) || !qcom_cmd_db_find(db, kCmdDbSize, "SN7", &bcm)) {
         uint32_t vote = 0x400;
         if (bcm.level_count >= 3 && (bcm.levels[0] | (uint32_t)bcm.levels[1] << 16) && bcm.levels[2]) {
             const uint64_t unit = bcm.levels[0] | (uint32_t)bcm.levels[1] << 16;
@@ -1569,9 +1569,11 @@ void bringUp(Window &gcc, Window &tlmm) {
     native_wifi_stats[19] = (t[kClkReq * 0x1000 / 4] & 0xffff) | t[(kClkReq * 0x1000 + 4) / 4] << 16;
     native_wifi_stats[0] = 10;
 
-    // SM8650 PCIe0 & PHY GDSCs: clear collapse bits, wait 1 us, set RETAIN_FF_ENABLE (bit 11), poll CFG_GDSCR (+4) bit 16.
+    // SM8650 PCIe0 & PHY GDSCs: clear collapse bits (0x5214c), wait 1 us, set RETAIN_FF_ENABLE (bit 11), poll CFG_GDSCR (+4) bit 16.
+    meizu_wcn_rsc_lock(1);
     g[kCollapse / 4] &= ~(1u << 0 | 1u << 3);
     __asm__ volatile("dsb sy" ::: "memory");
+    meizu_wcn_rsc_lock(0);
     IODelay(1);
     g[kGdsc / 4] |= 1u << 11;
     g[kPhyGdsc / 4] |= 1u << 11;
@@ -1593,8 +1595,11 @@ void bringUp(Window &gcc, Window &tlmm) {
     waitClear(&g[kAuxRcg / 4], 1u, 100);
     waitClear(&g[kRchngRcg / 4], 1u, 100);
     g[kPipeMux / 4] = (g[kPipeMux / 4] & ~3u) | 2u;
+    meizu_wcn_rsc_lock(1);
     g[kVote8 / 4] |= kVote8Bits;
     g[kVote0 / 4] |= kVote0Bits;
+    __asm__ volatile("dsb sy" ::: "memory");
+    meizu_wcn_rsc_lock(0);
     Window clkref = {};
     if (!mapWindow(clkref, kTcsrClkref, 0x1000)) {native_wifi_stats[0] = -12; return;}
     clkref.va[0x100 / 4] |= 1u;
@@ -1604,7 +1609,8 @@ void bringUp(Window &gcc, Window &tlmm) {
     for (unsigned i = 0; i < sizeof kBranches / sizeof kBranches[0]; ++i)
         if (g[kBranches[i] / 4] & (1u << 31)) off |= 1u << i;
     native_wifi_stats[11] = power | off << 8;
-    if (off & ~(1u << 4)) {native_wifi_stats[0] = -12; return;}   // the pipe branch runs only once the PHY drives it
+    // SM8650 gcc-sm8650.c marks mstr_axi (1), pipe (4), aggre_noc (7), and ddrss_sf (8) BRANCH_HALT_SKIP.
+    if (off & ~((1u << 1) | (1u << 4) | (1u << 7) | (1u << 8))) {native_wifi_stats[0] = -12; return;}
     pulseReset(g, kPcieBcr);
     pulseReset(g, kPhyBcr);
     native_wifi_stats[0] = 12;

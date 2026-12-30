@@ -96,7 +96,7 @@ static IORegistryEntry *findEventDriver(IORegistryEntry *parent, unsigned depth)
     while (OSObject *child = it->getNextObject()) {
         IORegistryEntry *entry = OSDynamicCast(IORegistryEntry, child);
         if (!entry) continue;
-        if (entry->metaCast("IOHIDEventDriver")) { found = entry; break; }
+        if (entry->metaCast("IOHIDEventDriver")) { found = entry; found->retain(); break; }
         if ((found = findEventDriver(entry, depth - 1))) break;
     }
     it->release();
@@ -119,11 +119,12 @@ static void publishDigitizer(IORegistryEntry *driver) {
     driver->setProperty("DisplayIntegrated", kOSBooleanTrue);
     driver->setProperty("PrimaryUsagePage", (unsigned long long)0x0d, 32);
     driver->setProperty("PrimaryUsage", (unsigned long long)4, 32);
-    if (IORegistryEntry *iface = driver->getParentEntry(gIOServicePlane)) {
+    if (IORegistryEntry *iface = driver->copyParentEntry(gIOServicePlane)) {
         iface->setProperty("Built-In", kOSBooleanTrue);
         iface->setProperty("DisplayIntegrated", kOSBooleanTrue);
         iface->setProperty("PrimaryUsagePage", (unsigned long long)0x0d, 32);
         iface->setProperty("PrimaryUsage", (unsigned long long)4, 32);
+        iface->release();
     }
 }
 
@@ -141,9 +142,11 @@ static void digitizerPairGuard(void *context, wait_result_t) {
             if (stopAt == 180000 && service && (service->getState() & kIOServiceRegisteredState) && ms + 10000 < stopAt) {
                 stopAt = ms + 10000;
             }
+            driver->release();
         }
         IOSleep(2);
     }
+    device->release();
     thread_terminate(current_thread());
 }
 
@@ -154,6 +157,7 @@ void native_hid_live_checkpoint(IOService *device) {
             publishedFor = driver;
             publishDigitizer(driver);
         }
+        driver->release();
     }
 }
 
@@ -234,9 +238,12 @@ void native_hid_input_probe(void) {
                         OSSafeReleaseNULL(device);
                         native_hid_input_object = 0;
                     } else {
+                        device->retain();
                         thread_t guard = nullptr;
                         if (kernel_thread_start(digitizerPairGuard, device, &guard) == KERN_SUCCESS) {
                             thread_deallocate(guard);
+                        } else {
+                            device->release();
                         }
                     }
                     if (qshReady) {

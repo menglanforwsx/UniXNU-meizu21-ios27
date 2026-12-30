@@ -268,19 +268,134 @@ def stage_qcom_dwc3(src_dir, dst_dir):
     (dst_dir / 'QcomEusb2Phy.h').write_text(phy_src)
     shutil.copyfile(src_dir / 'QcomUcsi.h', dst_dir / 'QcomUcsi.h')
 
-    # 2. Meizu 21 SM8650 TCSR USB2/USB3 clkref base, RPMh rails, and USB 2.0 Device-only mode.
+    # 2. Meizu 21 SM8650 TCSR USB2/USB3 clkref base, RPMh rails/lock, SMMU 1 MiB + retarget, and USB 2.0 Device-only mode.
     cpp_src = (src_dir / 'QcomDwc3.cpp').read_text()
     cpp_src = replace_once(
         cpp_src,
+        'bool sm8550_gcc_update32(volatile uint32_t *, uint32_t, uint32_t);',
+        'bool sm8550_gcc_update32(volatile uint32_t *, uint32_t, uint32_t);\n'
+        'void meizu_wcn_rsc_lock(int take);',
+        'declare meizu_wcn_rsc_lock',
+    )
+    cpp_src = replace_once(
+        cpp_src,
         'kTcsr = 0x1fd5000,',
-        'kTcsr = 0x1f71000, /* SM8650 tcsr_cc@1f40000 + 0x31000 (USB2=0x31118, USB3=0x31108) */',
+        'kTcsr = 0x1ff1000, /* SM8650 sm8650.dtsi tcsr@1fc0000 + 0x31000 (USB2=0x1ff1118, USB3=0x1ff1108) */',
         'SM8650 TCSR USB clkref base',
     )
     cpp_src = replace_once(
         cpp_src,
+        '        const QcomRscLayout layout = qcom_rsc_layout(rsc.va[0]);\n'
+        '        AppsSmmuLock guard;\n'
+        '        auto send = [&](uint32_t address, uint32_t value) {\n'
+        '            QcomRpmhWrite writes[16];\n'
+        '            const unsigned n = qcom_rpmh_active_request(&layout, kOwnedTcs, &address, &value, 1, writes, 16);\n'
+        '            for (unsigned i = 0; i < n; ++i) rsc.va[(0xd00 + writes[i].offset) / 4] = writes[i].value;\n'
+        '            IOSleep(2);\n'
+        '            const unsigned m = qcom_rpmh_finish(&layout, kOwnedTcs, writes, 16);\n'
+        '            for (unsigned i = 0; i < m; ++i) rsc.va[(0xd00 + writes[i].offset) / 4] = writes[i].value;\n'
+        '        };\n'
+        '        static const struct {const char *name; uint32_t mv;} rails[] = {\n'
         '            {"ldoe1", 880}, {"ldoe3", 1200}, {"ldob15", 1800}, {"ldob5", 3104}, {"ldof3", 912}};',
-        '            {"ldoi1", 880}, {"ldoi3", 1200}, {"ldob15", 1800}, {"ldob5", 3080}};',
-        'Meizu 21 SM8650 eUSB2 RPMh rails',
+        '        const QcomRscLayout layout = qcom_rsc_layout(rsc.va[0]);\n'
+        '        struct RscLockGuard { RscLockGuard() { meizu_wcn_rsc_lock(1); } ~RscLockGuard() { meizu_wcn_rsc_lock(0); } } guard;\n'
+        '        auto send = [&](uint32_t address, uint32_t value) {\n'
+        '            QcomRpmhWrite writes[16];\n'
+        '            const unsigned n = qcom_rpmh_active_request(&layout, kOwnedTcs, &address, &value, 1, writes, 16);\n'
+        '            for (unsigned i = 0; i < n; ++i) { rsc.va[(0xd00 + writes[i].offset) / 4] = writes[i].value; barrier(); }\n'
+        '            IOSleep(2);\n'
+        '            const unsigned m = qcom_rpmh_finish(&layout, kOwnedTcs, writes, 16);\n'
+        '            for (unsigned i = 0; i < m; ++i) { rsc.va[(0xd00 + writes[i].offset) / 4] = writes[i].value; barrier(); }\n'
+        '        };\n'
+        '        static const struct {const char *name; uint32_t mv;} rails[] = {\n'
+        '            {"ldoi1", 880}, {"ldoi3", 1200}, {"ldob15", 1800}, {"ldob5", 3104}};',
+        'Meizu 21 SM8650 RSC lock + eUSB2 RPMh rails',
+    )
+    cpp_src = replace_once(
+        cpp_src,
+        'bool gdsc(uint32_t offset, unsigned statIndex) {\n'
+        '    volatile uint32_t *reg = gGcc.va + offset / 4;\n'
+        '    if (!sm8550_gcc_update32(reg, 1u, 1u << 11)) return false;   // SW_COLLAPSE off, RETAIN_FF_ENABLE on\n'
+        '    const bool ok = waitBits(reg, 0x80000000u, 0x80000000u, 100);\n'
+        '    native_usb_stats[statIndex] = *reg;\n'
+        '    return ok;\n'
+        '}',
+        'bool gdsc(uint32_t offset, unsigned statIndex) {\n'
+        '    volatile uint32_t *reg = gGcc.va + offset / 4;\n'
+        '    if (!sm8550_gcc_update32(reg, 1u, 1u << 11)) return false;   // SW_COLLAPSE off, RETAIN_FF_ENABLE on\n'
+        '    bool ok = false;\n'
+        '    for (unsigned i = 0; i < 1000 && !ok; ++i) {\n'
+        '        ok = (reg[0] & 0x80000000u) || (reg[1] & (1u << 16));    // SM8650 POLL_CFG_GDSCR\n'
+        '        if (!ok) IODelay(100);\n'
+        '    }\n'
+        '    native_usb_stats[statIndex] = *reg;\n'
+        '    return ok;\n'
+        '}',
+        'SM8650 POLL_CFG_GDSCR wait in gdsc',
+    )
+    cpp_src = replace_once(
+        cpp_src,
+        '    if (!gdsc(0x50018, 6) || !gdsc(0x39004, 5)) {stage(-3); return false;}',
+        '    if (!gdsc(0x39004, 5)) {stage(-3); return false;} /* Meizu 21 disables ssphy@88e8000 */',
+        'meizu21 skip usb3_phy_gdsc',
+    )
+    cpp_src = replace_once(
+        cpp_src,
+        '    for (uint32_t i = 0; i < count && i < 1024; ++i) {\n'
+        '        const uint32_t map = core.va[(0x2000 + 4 * i) / 4];\n'
+        '        if (((map >> 8) & 0xfffu) != 0x7fdu) continue;   // SID 7, peripheral 0xfd\n'
+        '        const int owner = (int)(cnfg.va[i] & 7u);\n'
+        '        if (s.apid < 0 || owner == 0) s.apid = (int)i;\n'
+        '    }',
+        '    for (uint32_t i = 0; i < count && i < 1024; ++i) {\n'
+        '        const uint32_t map = core.va[(0x2000 + 4 * i) / 4];\n'
+        '        if (((map >> 8) & 0xfffu) != 0x7fdu) continue;   // SID 7, peripheral 0xfd\n'
+        '        const int owner = (int)(cnfg.va[i] & 7u);\n'
+        '        if (owner == 0) { s.apid = (int)i; break; }      // only write EE 0 owned SPMI channel\n'
+        '    }',
+        'meizu21 require EE0 SPMI owner for repeater',
+    )
+    cpp_src = replace_once(
+        cpp_src,
+        '    if (!mapRegion(gSmmu, kSmmu, 0xd0000)) return false;\n'
+        '    AppsSmmuLock guard;\n'
+        '    if (!guard.ready()) return false;\n'
+        '    const uint32_t idr0 = gSmmu.va[0x20 / 4], idr1 = gSmmu.va[0x24 / 4];\n'
+        '    unsigned groups = idr0 & 255;\n'
+        '    if (groups > 128) groups = 128;\n'
+        '    const unsigned banks = idr1 & 255, pages = 1u << (((idr1 >> 28) & 7) + 1);\n'
+        '    if ((idr1 >> 31) || !groups || banks < 2 || banks > 128 || pages > 128 || (pages + banks) * 4096u > 0xd0000u) return false;\n'
+        '    uint64_t used[2] = {};\n'
+        '    unsigned slot = 0xffffffffu;\n'
+        '    for (unsigned i = 0; i < groups; ++i) {\n'
+        '        const uint32_t smr = gSmmu.va[(0x800 + 4 * i) / 4];\n'
+        '        if (!(smr & 0x80000000u)) {if (slot == 0xffffffffu) slot = i; continue;}\n'
+        '        const uint32_t s2cr = gSmmu.va[(0xc00 + 4 * i) / 4];\n'
+        '        if (((smr ^ kSid) & 0xffff & ~((smr >> 16) & 0x7fff)) == 0) {IOLog("qcom-dwc3: stream already mapped %x %x\\n", smr, s2cr); return false;}\n'
+        '        if (((s2cr >> 16) & 3) == 0) used[(s2cr & 127) / 64] |= 1ull << ((s2cr & 127) % 64);\n'
+        '    }',
+        '    if (!mapRegion(gSmmu, kSmmu, 0x100000)) return false; /* SM8650 apps_smmu@15000000 is 1 MiB (128p + 128b) */\n'
+        '    AppsSmmuLock guard;\n'
+        '    if (!guard.ready()) return false;\n'
+        '    const uint32_t idr0 = gSmmu.va[0x20 / 4], idr1 = gSmmu.va[0x24 / 4];\n'
+        '    unsigned groups = idr0 & 255;\n'
+        '    if (groups > 128) groups = 128;\n'
+        '    const unsigned banks = idr1 & 255, pages = 1u << (((idr1 >> 28) & 7) + 1);\n'
+        '    if ((idr1 >> 31) || !groups || banks < 2 || banks > 128 || pages > 128 || (pages + banks) * 4096u > 0x100000u) return false;\n'
+        '    uint64_t used[2] = {};\n'
+        '    unsigned slot = 0xffffffffu;\n'
+        '    for (unsigned i = 0; i < groups; ++i) {\n'
+        '        const uint32_t smr = gSmmu.va[(0x800 + 4 * i) / 4];\n'
+        '        if (!(smr & 0x80000000u)) {if (slot == 0xffffffffu) slot = i; continue;}\n'
+        '        const uint32_t s2cr = gSmmu.va[(0xc00 + 4 * i) / 4];\n'
+        '        const uint32_t mask = (smr >> 16) & 0x7fffu;\n'
+        '        if (((smr ^ kSid) & 0xffffu & ~mask) == 0) {\n'
+        '            if (mask) {IOLog("qcom-dwc3: masked stream already mapped %x %x\\n", smr, s2cr); return false;}\n'
+        '            slot = i; /* retarget UEFI Fastboot unmasked 0x40 SMR onto our coherent identity bank */\n'
+        '        }\n'
+        '        if (((s2cr >> 16) & 3) == 0) used[(s2cr & 127) / 64] |= 1ull << ((s2cr & 127) % 64);\n'
+        '    }',
+        'SM8650 1 MiB SMMU window and Fastboot SMR retarget',
     )
     cpp_src = replace_once(
         cpp_src,
